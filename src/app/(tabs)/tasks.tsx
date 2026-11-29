@@ -1,3 +1,54 @@
+/**
+ * ============================================================================
+ * TODO / PLACEHOLDERS: THINGS TO REPLACE BEFORE SHIPPING
+ * ============================================================================
+ * Search this file for "PLACEHOLDER" to jump to each one. Most are in the
+ * "PLACEHOLDERS (API / SERVER)" section, just above ProgressRing.
+ *
+ * 1. IMPORT PATHS (top of file)
+ *    - "../../models/Task" and "../../models/User" are guesses. Point them at
+ *      wherever Task.ts and User.ts actually live.
+ *    - Check that "../../models" exports Location and Pet.
+ *
+ * 2. userPet (PLACEHOLDER: our backend / auth)
+ *    - Hard-coded `new PetModel("pet-1", "Tasqi")`. Replace with the signed-in
+ *      user's real pet (AppContext or server), and fix the constructor
+ *      arguments if your Pet.ts differs.
+ *    - Pet earns coins/health from completed tasks, but components/Pet (the
+ *      pet drawn on screen) is not connected to it yet.
+ *
+ * 3. makeUser() (PLACEHOLDER: our backend / auth)
+ *    - User id, username and email are dummy values ("user-1", "tasqi-user", "").
+ *      Replace with the real signed-in user.
+ *
+ * 4. userLocation (PLACEHOLDER: device GPS)
+ *    - Hard-coded `new Location(0, 0)`. Replace with a real position
+ *      (e.g. expo-location) before using User.checkInToMeeting().
+ *
+ * 5. searchPlaces() (PLACEHOLDER: Google Places API)
+ *    - Currently returns the typed query with lat/lng of 0,0. Replace with
+ *      Places Autocomplete + Place Details to get real coordinates.
+ *
+ * 6. saveTaskToServer() (PLACEHOLDER: our backend)
+ *    - Empty stub. Use toUi(task) to get the full payload (time, type,
+ *      location, calendarEventId).
+ *
+ * 7. deleteTaskOnServer() (PLACEHOLDER: our backend)
+ *    - Empty stub. Saved locations are intentionally NOT deleted here.
+ *
+ * 8. saveLocationToServer() and savedLocations (PLACEHOLDER: our backend)
+ *    - saveLocationToServer() is an empty stub.
+ *    - savedLocations is a module-level array, so it only lasts while the app
+ *      is running. Load it from the server instead.
+ *
+ * 9. KNOWN GAPS (not placeholders, but worth fixing)
+ *    - Expirations are only checked when withUser() runs (on add/toggle/delete).
+ *      Also call user.checkExpirations() when the screen gains focus.
+ *    - `contextTasks as UiTask[]` in TasksScreen is a type workaround. Add
+ *      `type` and `location` to Task in ../../types to remove it.
+ * ============================================================================
+ */
+
 import {
   CalendarDays,
   Check,
@@ -11,7 +62,7 @@ import {
   X,
 } from "lucide-react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -32,7 +83,18 @@ import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
 import { colors, fonts, shadow, type } from "../../theme";
 import type { Period } from "../../types";
+import { Location, Pet as PetModel } from "../../models";
+import { ToDoTask } from "../../models/Task";
+import { User } from "../../models/User";
 import { dayKey, parseDayKey, scopeKeys } from "../../utils/dates";
+import {
+  createCalendarEvent,
+  deleteCalendarEvent,
+  fetchCalendarEvents,
+  hasCalendarAccess,
+  requestCalendarAccess,
+  type CalendarEventItem,
+} from "../../utils/calendar";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -46,7 +108,8 @@ const TASK_TYPES: TaskType[] = [
   "other",
 ];
 
-// Matches the Location class in the diagram (lat/lng come back from Google Maps)
+// Plain, serializable shape for UI state and the server (lat/lng come back from
+// Google Maps). Use toLocation() / toPlace() to move to and from the Location class.
 type Place = { name: string; lat: number; lng: number };
 
 type UiTask = {
@@ -57,78 +120,131 @@ type UiTask = {
   done: boolean;
   type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../../types too
   location?: Place;
+  calendarEventId?: string;
+  // Task progress flags (from Task.getProgress()). Kept in UI state so the
+  // reward isn't paid twice and expiry isn't applied twice across rebuilds.
+  rewarded?: boolean;
+  expired?: boolean;
 };
 
-class Task {
-  constructor(
-    public taskId: string,
-    public title: string,
-    public dueDate: Date,
-    public time: string,
-    public isCompleted = false,
-    public type: TaskType = "other",
-    public location?: Place
-  ) {}
+// ToDoTask (from Task.ts) only knows id, title, due date and done-ness.
+// The extra things this screen shows (time label, type, location, calendar
+// event id) live in this side table keyed by taskId, so they survive the
+// UiTask -> ToDoTask -> UiTask round trip done in withUser().
+type TaskMeta = {
+  time: string;
+  type: TaskType;
+  location?: Location;
+  calendarEventId?: string;
+};
+const taskMeta = new Map<string, TaskMeta>();
 
-  markAsCompleted() {
-    this.isCompleted = true;
-  }
-
-  static fromUi(t: UiTask) {
-    return new Task(
-      String(t.id),
-      t.title,
-      parseDayKey(t.date),
-      t.time,
-      t.done,
-      t.type,
-      t.location
-    );
-  }
-
-  toUi(): UiTask {
-    return {
-      id: Number(this.taskId),
-      title: this.title,
-      time: this.time,
-      date: dayKey(
-        new Date(
-          this.dueDate.getFullYear(),
-          this.dueDate.getMonth(),
-          this.dueDate.getDate(),
-          12
-        )
-      ),
-      done: this.isCompleted,
-      type: this.type,
-      location: this.location,
-    };
-  }
+// Place (UI / Google Maps shape) <-> Location (class from Location.ts).
+// Place has no radius, so Location's default geofence radius is used.
+function toLocation(place: Place): Location {
+  return new Location(place.lat, place.lng, undefined, place.name);
 }
 
-class User {
-  constructor(public tasks: Task[] = []) {}
-
-  addTask(task: Task) {
-    this.tasks.push(task);
-  }
-
-  removeTaskOfId(taskId: string) {
-    const before = this.tasks.length;
-    this.tasks = this.tasks.filter((t) => t.taskId !== taskId);
-    return this.tasks.length < before;
-  }
-
-  getTaskOfId(taskId: string) {
-    return this.tasks.find((t) => t.taskId === taskId);
-  }
-
-  getPendingTasks() {
-    return this.tasks.filter((t) => !t.isCompleted);
-  }
+function toPlace(location: Location): Place {
+  return {
+    name: location.getAddressName(),
+    lat: location.getLatitude(),
+    lng: location.getLongitude(),
+  };
 }
+
+// "9:00 AM" + a day key -> a real Date, so dueDate carries the time of day too
+function dueDateFromUi(date: string, time: string): Date {
+  const d = parseDayKey(date);
+  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(time);
+  if (!m) {
+    d.setHours(12, 0, 0, 0); // unknown time label: fall back to noon
+    return d;
+  }
+  let h = Number(m[1]);
+  const suffix = m[3]?.toUpperCase();
+  if (suffix) h = (h % 12) + (suffix === "PM" ? 12 : 0);
+  d.setHours(h, Number(m[2]), 0, 0);
+  return d;
+}
+
+// UI shape -> ToDoTask
+function fromUi(t: UiTask): ToDoTask {
+  const task = new ToDoTask(
+    String(t.id),
+    t.title,
+    dueDateFromUi(t.date, t.time)
+  );
+  // Rehydrating saved state isn't a completion event, so restoreState() is used
+  // instead of markAsCompleted() (which would notify observers).
+  task.restoreState({
+    isCompleted: t.done,
+    rewardGranted: t.rewarded ?? t.done,
+    isExpired: t.expired ?? false,
+  });
+  taskMeta.set(task.getTaskId(), {
+    time: t.time,
+    type: t.type ?? "other",
+    location: t.location && toLocation(t.location),
+    calendarEventId: t.calendarEventId,
+  });
+  return task;
+}
+
+// ToDoTask -> UI shape
+function toUi(task: ToDoTask): UiTask {
+  const due = task.getDueDate();
+  const meta = taskMeta.get(task.getTaskId());
+  return {
+    id: Number(task.getTaskId()),
+    title: task.getTitle(),
+    time: meta?.time ?? formatTime(due),
+    date: dayKey(
+      new Date(due.getFullYear(), due.getMonth(), due.getDate(), 12)
+    ),
+    done: task.getIsCompleted(),
+    type: meta?.type,
+    location: meta?.location && toPlace(meta.location),
+    calendarEventId: meta?.calendarEventId,
+    rewarded: task.getRewardGranted(),
+    expired: task.getIsExpired(),
+  };
+}
+
+// Brand-new task from the "Add a new task" form
+function createTask(
+  title: string,
+  when: Date,
+  type: TaskType,
+  location?: Place
+): ToDoTask {
+  const task = new ToDoTask(String(Date.now()), title, new Date(when));
+  taskMeta.set(task.getTaskId(), {
+    time: formatTime(when),
+    type,
+    location: location && toLocation(location),
+  });
+  return task;
+}
+
+// Every task on this screen is built by fromUi()/createTask(), so they are all ToDoTasks.
+const tasksOf = (user: User) => user.getTasks() as ToDoTask[];
 
 // ============================ PLACEHOLDERS (API / SERVER) ============================
+
+// PLACEHOLDER (our backend / auth): the signed-in user's pet. Replace with real
+// data from AppContext or the server, and adjust the arguments if your Pet differs.
+const userPet = new PetModel("pet-1", "Tasqi");
+
+// PLACEHOLDER (device GPS): the user's current position, used by User.checkInToMeeting().
+// Replace with a real reading (e.g. expo-location) before checking in anywhere.
+const userLocation = new Location(0, 0);
+
+// A fresh User for each withUser() call. They all share the same Pet, so
+// rewards from completing tasks build up on it instead of being thrown away.
+function makeUser(): User {
+  return new User("user-1", "tasqi-user", "", userPet, userLocation);
+}
 
 // PLACEHOLDER (Google Places API): replace with Places Autocomplete + Place Details to get lat/lng.
 async function searchPlaces(query: string): Promise<Place[]> {
@@ -136,7 +252,8 @@ async function searchPlaces(query: string): Promise<Place[]> {
 }
 
 // PLACEHOLDER (our backend): save the task, including location lat/lng and time.
-async function saveTaskToServer(_task: Task): Promise<void> {}
+// Use toUi(task) to get the full payload (time, type, location, calendarEventId).
+async function saveTaskToServer(_task: ToDoTask): Promise<void> {}
 
 // PLACEHOLDER (our backend): delete the task. Locations are NOT deleted here.
 async function deleteTaskOnServer(_taskId: string): Promise<void> {}
@@ -157,6 +274,15 @@ const formatDate = (d: Date) =>
   });
 const formatTime = (d: Date) =>
   d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const formatClock = (d: Date) => {
+  let h = d.getHours();
+  const suffix = h >= 12 ? "PM" : "AM";
+  h = h % 12;
+  if (h === 0) h = 12;
+  return `${h}:${pad(d.getMinutes())} ${suffix}`;
+};
 
 function ProgressRing({ done, total }: { done: number; total: number }) {
   const size = 43;
@@ -223,6 +349,11 @@ export default function TasksScreen() {
   const [locQuery, setLocQuery] = useState("");
   const [results, setResults] = useState<Place[]>([]);
   const [searching, setSearching] = useState(false);
+  const [calStatus, setCalStatus] = useState<"unknown" | "granted" | "denied">(
+    "unknown"
+  );
+  const [calEvents, setCalEvents] = useState<CalendarEventItem[]>([]);
+  const [calLoading, setCalLoading] = useState(false);
 
   const keys = useMemo(
     () => scopeKeys(selectedDate, period),
@@ -248,6 +379,47 @@ export default function TasksScreen() {
           year: "numeric",
         });
 
+  const rangeStart = useMemo(() => {
+    const d = parseDayKey(keys[0]);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, [keys]);
+  const rangeEnd = useMemo(() => {
+    const d = parseDayKey(keys[keys.length - 1]);
+    d.setHours(23, 59, 59, 999);
+    return d;
+  }, [keys]);
+
+  useEffect(() => {
+    hasCalendarAccess().then((ok) => {
+      if (ok) setCalStatus("granted");
+    });
+  }, []);
+
+  useEffect(() => {
+    if (calStatus !== "granted") return;
+    let active = true;
+    setCalLoading(true);
+    fetchCalendarEvents(rangeStart, rangeEnd)
+      .then((events) => {
+        if (active) setCalEvents(events);
+      })
+      .catch(() => {
+        if (active) setCalEvents([]);
+      })
+      .finally(() => {
+        if (active) setCalLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [calStatus, rangeStart, rangeEnd]);
+
+  const connectCalendar = async () => {
+    const ok = await requestCalendarAccess();
+    setCalStatus(ok ? "granted" : "denied");
+  };
+
   const moveDate = (direction: number) => {
     const next = new Date(selectedDate);
     if (period === "day") next.setDate(next.getDate() + direction);
@@ -258,11 +430,16 @@ export default function TasksScreen() {
 
   const closeAdd = () => setAddOpen(false);
 
-  // Build a User from the current tasks, let the class do the work, then save the result back to state
+  // Build a User from the current tasks, let User.ts do the work, then save the result back to state
   const withUser = (change: (user: User) => void) => {
-    const user = new User(tasks.map(Task.fromUi));
+    const user = makeUser();
+    // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
+    tasks.map(fromUi).forEach((t) => user.addTask(t));
+    // Missed deadlines cost the pet health. Each task expires at most once
+    // because the `expired` flag is saved back into UI state below.
+    user.checkExpirations();
     change(user);
-    setTasks(user.tasks.map((t) => t.toUi()));
+    setTasks(tasksOf(user).map(toUi));
   };
 
   const openAdd = () => {
@@ -319,17 +496,27 @@ export default function TasksScreen() {
 
   const addTask = () => {
     if (!newTitle.trim()) return;
-    const task = new Task(
-      String(Date.now()),
-      newTitle.trim(),
-      when,
-      formatTime(when),
-      false,
-      newType,
-      newLocation
-    );
+    const task = createTask(newTitle.trim(), when, newType, newLocation);
     withUser((user) => user.addTask(task));
     saveTaskToServer(task);
+    // Write back to the device calendar: one-hour event at the task's date
+    // and time. The new task is already in the list, so the event id is
+    // patched onto it directly instead of going through withUser again.
+    const start = new Date(when);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    createCalendarEvent({ title: task.getTitle(), start, end }).then(
+      (eventId) => {
+        if (!eventId) return;
+        setTasks(
+          (prev) =>
+            (prev as UiTask[]).map((t) =>
+              t.id === Number(task.getTaskId())
+                ? { ...t, calendarEventId: eventId }
+                : t
+            ) as typeof prev
+        );
+      }
+    );
     setPeriod("day");
     setSelectedDate(when); // show the day the task was placed on
     setNewTitle("");
@@ -338,16 +525,19 @@ export default function TasksScreen() {
     closeAdd();
   };
 
+  // User.toggleTask() pays the reward only the first time a task is completed,
+  // so un-checking and re-checking can't farm coins.
   const toggleTask = (id: number) =>
-    withUser((user) => {
-      const task = user.getTaskOfId(String(id));
-      if (task) task.isCompleted = !task.isCompleted;
-    });
+    withUser((user) => user.toggleTask(String(id)));
 
   // The list updates immediately; saved locations are left alone on purpose.
+  // If the task was mirrored to the device calendar, its event goes too.
   const deleteTask = (id: number) => {
-    withUser((user) => user.removeTaskOfId(String(id)));
+    const target = tasks.find((t) => t.id === id);
+    withUser((user) => user.removeTask(String(id)));
+    taskMeta.delete(String(id));
     deleteTaskOnServer(String(id));
+    if (target?.calendarEventId) deleteCalendarEvent(target.calendarEventId);
   };
 
   return (
@@ -497,6 +687,58 @@ export default function TasksScreen() {
             </View>
           )}
         </View>
+      </View>
+
+      <View style={[styles.panel, { marginTop: 13 }]}>
+        <View style={styles.panelHeading}>
+          <View>
+            <Text style={type.eyebrow}>From your device</Text>
+            <Text style={type.h2}>Apple Calendar</Text>
+          </View>
+        </View>
+        {calStatus !== "granted" ? (
+          <View style={{ paddingTop: 14, gap: 10 }}>
+            <Text style={styles.rowMetaText}>
+              {calStatus === "denied"
+                ? "Calendar access is off. Turn it on for Tasqi in Settings, then reopen this screen."
+                : "See your Apple Calendar events next to your tasks for the day, week, or month you are viewing."}
+            </Text>
+            <Button label="Connect Apple Calendar" onPress={connectCalendar} />
+          </View>
+        ) : calLoading ? (
+          <Text style={[styles.rowMetaText, { paddingTop: 14 }]}>
+            Loading your events...
+          </Text>
+        ) : calEvents.length ? (
+          <View style={styles.list}>
+            {calEvents.map((e) => (
+              <View key={e.id} style={styles.row}>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={styles.rowTitle}>{e.title}</Text>
+                  <View style={styles.rowMeta}>
+                    <Clock3 color={colors.muted} size={13} />
+                    <Text style={styles.rowMetaText}>
+                      {e.allDay
+                        ? "All day"
+                        : `${formatClock(e.start)} - ${formatClock(e.end)}`}
+                      {keys.length > 1 &&
+                        ` - ${e.start.toLocaleDateString("en-US", {
+                          weekday: "short",
+                          month: "short",
+                          day: "numeric",
+                        })}`}
+                      {e.calendarTitle ? ` - ${e.calendarTitle}` : ""}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={[styles.rowMetaText, { paddingTop: 14 }]}>
+            No calendar events in this view.
+          </Text>
+        )}
       </View>
 
       <View style={styles.actions}>
