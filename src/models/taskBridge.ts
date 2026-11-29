@@ -1,7 +1,7 @@
 import { Location } from "./Location";
 import { Pet, type PetData } from "./Pet";
 import { ToDoTask } from "./Task";
-import { User } from "./User";
+import { User, type UserData } from "./User";
 import { dayKey, parseDayKey } from "../utils/dates";
 
 // ----------------------------------------------------------------------------
@@ -150,11 +150,33 @@ const tasksOf = (user: User) => user.getTasks() as ToDoTask[];
 const userLocation = new Location(0, 0);
 
 // PLACEHOLDER (our backend / auth): user id, username and email are dummy values.
-// The Pet is rebuilt from the PetData in AppContext so rewards carry over.
-function makeUser(petData: PetData): User {
+// The Pet (and the user's day progress, if given) are rebuilt from the plain
+// data in AppContext so rewards and streaks carry over.
+function makeUser(petData: PetData, userData?: UserData): User {
   const pet = new Pet("pet-1", "Tasqi");
   pet.restoreState(petData);
-  return new User("user-1", "tasqi-user", "", pet, userLocation);
+  const user = new User("user-1", "tasqi-user", "", pet, userLocation);
+  if (userData) user.restoreState(userData);
+  return user;
+}
+
+/**
+ * Settles every finished day (before today) since the last one with
+ * User.closeDay(), then tries Pet.recoverFromPassOut(). A day where every task
+ * due that day was completed counts as a recovery day; 3 in a row revives a
+ * passed-out pet at 50% health (proposal: "3 day work streak").
+ * The first time (no day closed yet) only yesterday is settled.
+ */
+export function closeFinishedDays(user: User, now: Date = new Date()): void {
+  const today = dayKey(now);
+  const last = user.getLastClosedDay();
+  const day = last ? parseDayKey(last) : parseDayKey(today);
+  day.setDate(day.getDate() + (last ? 1 : -1));
+  while (dayKey(day) < today) {
+    user.closeDay(day);
+    day.setDate(day.getDate() + 1);
+  }
+  user.getPet().recoverFromPassOut();
 }
 
 /**
@@ -165,14 +187,19 @@ function makeUser(petData: PetData): User {
 export function runWithUser(
   tasks: UiTask[],
   pet: PetData,
-  change: (user: User) => void = () => {}
-): { tasks: UiTask[]; pet: PetData } {
-  const user = makeUser(pet);
+  change: (user: User) => void = () => {},
+  userData?: UserData
+): { tasks: UiTask[]; pet: PetData; user: UserData } {
+  const user = makeUser(pet, userData);
   // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
   tasks.map(fromUi).forEach((t) => user.addTask(t));
   // Missed deadlines cost the pet health. Each task expires at most once
   // because the `expired` flag is saved back into UI state.
   user.checkExpirations();
   change(user);
-  return { tasks: tasksOf(user).map(toUi), pet: user.getPet().toData() };
+  return {
+    tasks: tasksOf(user).map(toUi),
+    pet: user.getPet().toData(),
+    user: user.toData(),
+  };
 }
