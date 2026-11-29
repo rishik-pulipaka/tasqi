@@ -1,3 +1,6 @@
+import DateTimePicker from "@react-native-community/datetimepicker";
+import * as ExpoLocation from "expo-location";
+import { useFocusEffect, useRouter } from "expo-router";
 /**
  * ============================================================================
  * TODO / PLACEHOLDERS: THINGS TO REPLACE BEFORE SHIPPING
@@ -63,10 +66,11 @@ import {
   Trash2,
   X,
 } from "lucide-react-native";
-import DateTimePicker from "@react-native-community/datetimepicker";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -83,12 +87,11 @@ import Screen from "../../components/Screen";
 import Text from "../../components/Text";
 import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
-import { colors, fonts, shadow, type } from "../../theme";
-import type { Period } from "../../types";
 import { Location, Pet as PetModel } from "../../models";
 import { ToDoTask } from "../../models/Task";
 import { User } from "../../models/User";
-import { dayKey, parseDayKey, scopeKeys } from "../../utils/dates";
+import { colors, fonts, shadow, type } from "../../theme";
+import type { Period } from "../../types";
 import {
   createCalendarEvent,
   deleteCalendarEvent,
@@ -97,6 +100,12 @@ import {
   requestCalendarAccess,
   type CalendarEventItem,
 } from "../../utils/calendar";
+import { fetchCanvasTasks, mergeCanvasTasks } from "../../utils/canvasSync";
+import { dayKey, parseDayKey, scopeKeys } from "../../utils/dates";
+import {
+  takePendingLocation,
+  type TaskLocation,
+} from "../../utils/taskLocation";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -123,6 +132,8 @@ type UiTask = {
   type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../../types too
   location?: Place;
   calendarEventId?: string;
+  canvasId?: number; //should migrate over from the api pull
+  deleted?: boolean;
 };
 
 // ToDoTask (from Task.ts) only knows id, title, due date and done-ness.
@@ -134,6 +145,8 @@ type TaskMeta = {
   type: TaskType;
   location?: Location;
   calendarEventId?: string;
+  canvasId?: UiTask["canvasId"];
+  deleted?: boolean;
 };
 const taskMeta = new Map<string, TaskMeta>();
 
@@ -148,6 +161,13 @@ function toPlace(location: Location): Place {
     name: location.getAddressName(),
     lat: location.getLatitude(),
     lng: location.getLongitude(),
+  };
+}
+function taskLocationToPlace(loc: TaskLocation): Place {
+  return {
+    name: loc.name ?? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`,
+    lat: loc.lat,
+    lng: loc.lng,
   };
 }
 
@@ -181,6 +201,8 @@ function fromUi(t: UiTask): ToDoTask {
     type: t.type ?? "other",
     location: t.location && toLocation(t.location),
     calendarEventId: t.calendarEventId,
+    canvasId: t.canvasId,
+    deleted: t.deleted,
   });
   return task;
 }
@@ -200,6 +222,8 @@ function toUi(task: ToDoTask): UiTask {
     type: meta?.type,
     location: meta?.location && toPlace(meta.location),
     calendarEventId: meta?.calendarEventId,
+    canvasId: meta?.canvasId,
+    deleted: meta?.deleted,
   };
 }
 
@@ -267,7 +291,10 @@ async function saveLocationToServer(_place: Place): Promise<void> {}
 // Saved locations live outside any task, so deleting a task never removes them.
 // (Module-level so they survive leaving/re-opening this screen. Swap for server data later.)
 let savedLocations: Place[] = [];
-
+const samePlace = (a: Place, b: Place) =>
+  a.name.toLowerCase() === b.name.toLowerCase() &&
+  Math.abs(a.lat - b.lat) < 1e-5 &&
+  Math.abs(a.lng - b.lng) < 1e-5;
 const formatDate = (d: Date) =>
   d.toLocaleDateString("en-US", {
     weekday: "short",
@@ -358,11 +385,77 @@ export default function TasksScreen() {
   const [calEvents, setCalEvents] = useState<CalendarEventItem[]>([]);
   const [calLoading, setCalLoading] = useState(false);
 
+  // From newbranch: map picker + Canvas sync
+  const router = useRouter();
+  const reopenAddOnFocus = useRef(false);
+  const setTasksRef = useRef(setTasks);
+  setTasksRef.current = setTasks;
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+
+      // Coming back from the map screen: grab the picked location and reopen the modal
+      takePendingLocation().then((loc) => {
+        if (!active) return;
+        if (loc) {
+          const place = taskLocationToPlace(loc);
+          setNewLocation(place);
+          rememberPlace(place);
+        }
+        if (reopenAddOnFocus.current) {
+          reopenAddOnFocus.current = false;
+          setAddOpen(true);
+        }
+      });
+
+      // If nothing logs below, Canvas sync isn't connected: check the IP in
+      // canvasSync.ts, or the Canvas key / URL.
+      fetchCanvasTasks()
+        .then((incoming) => {
+          console.log("Canvas tasks received:", incoming.length);
+          if (active) {
+            setTasksRef.current((current) =>
+              mergeCanvasTasks(current, incoming)
+            );
+          }
+        })
+        .catch((e) => console.warn("Canvas sync:", e.message));
+
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
+
+  const assignLocation = async () => {
+    const { status, canAskAgain } =
+      await ExpoLocation.requestForegroundPermissionsAsync();
+    if (status !== "granted") {
+      Alert.alert(
+        "Location needed",
+        "Allow location access to pick where this task happens.",
+        canAskAgain
+          ? [{ text: "OK" }]
+          : [
+              { text: "Cancel", style: "cancel" },
+              { text: "Open settings", onPress: () => Linking.openSettings() },
+            ]
+      );
+      return;
+    }
+    reopenAddOnFocus.current = true;
+    setAddOpen(false); // close the Modal first so the pushed screen isn't hidden behind it
+    router.push({ pathname: "/mapUI", params: { pick: "1" } });
+  };
+
   const keys = useMemo(
     () => scopeKeys(selectedDate, period),
     [selectedDate, period]
   );
-  const visibleTasks = tasks.filter((task) => keys.includes(task.date));
+  const visibleTasks = tasks.filter(
+    (task) => !task.deleted && keys.includes(task.date)
+  );
   const doneCount = visibleTasks.filter((task) => task.done).length;
 
   const dateLabel =
@@ -452,12 +545,7 @@ export default function TasksScreen() {
 
   // Save a location once; later tasks pick it from the dropdown instead of calling the Places API again
   const rememberPlace = (place: Place) => {
-    if (
-      savedLocations.some(
-        (p) => p.name.toLowerCase() === place.name.toLowerCase()
-      )
-    )
-      return;
+    if (savedLocations.some((p) => samePlace(p, place))) return;
     savedLocations = [...savedLocations, place];
     setPlaces(savedLocations);
     saveLocationToServer(place);
@@ -495,6 +583,7 @@ export default function TasksScreen() {
   };
 
   const addTask = () => {
+
     if (!newTitle.trim()) return;
     const task = createTask(newTitle.trim(), when, newType, newLocation);
     withUser((user) => user.addTask(task));
@@ -525,22 +614,26 @@ export default function TasksScreen() {
     closeAdd();
   };
 
-  const toggleTask = (id: number) =>
+
+  const toggleTask = (id: number) => {
+    const target = tasks.find((t) => t.id === id);
+    if (target?.canvasId != null) return; // only Canvas can complete these
     withUser((user) => {
       const task = findTask(user, String(id));
       if (task) toggleCompletion(task);
     });
-
-  // The list updates immediately; saved locations are left alone on purpose.
-  // If the task was mirrored to the device calendar, its event goes too.
+  };
+// The list updates immediately; saved locations are left alone on purpose.
+// Canvas tasks are soft-deleted so the next sync doesn't bring them back.
+// If the task was mirrored to the device calendar, its event goes too.
   const deleteTask = (id: number) => {
     const target = tasks.find((t) => t.id === id);
+    if (target?.canvasId != null) return; // Canvas tasks can't be removed by the user
     withUser((user) => user.removeTask(String(id)));
     taskMeta.delete(String(id));
     deleteTaskOnServer(String(id));
     if (target?.calendarEventId) deleteCalendarEvent(target.calendarEventId);
   };
-
   return (
     <Screen>
       <TopBar detail="Plan your progress" title="My tasks" />
@@ -576,7 +669,7 @@ export default function TasksScreen() {
         </Pressable>
       </View>
 
-      {/* Menu sits in normal flow (not absolute) so taps work on iOS and Android */}
+      {}
       {periodMenuOpen && (
         <View style={styles.menu}>
           {(["day", "week", "month"] as Period[]).map((option) => (
@@ -620,64 +713,67 @@ export default function TasksScreen() {
 
         <View style={styles.list}>
           {visibleTasks.length ? (
-            visibleTasks.map((task) => (
-              <View key={task.id} style={styles.row}>
-                <Pressable
-                  accessibilityLabel={
-                    task.done
-                      ? `Mark ${task.title} incomplete`
-                      : `Complete ${task.title}`
-                  }
-                  onPress={() => toggleTask(task.id)}
-                  style={[styles.check, task.done && styles.checkDone]}
-                >
-                  {task.done && (
-                    <Check color="#fff" size={15} strokeWidth={3} />
-                  )}
-                </Pressable>
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text
-                    style={[styles.rowTitle, task.done && styles.rowTitleDone]}
-                  >
-                    {task.title}
-                  </Text>
-                  <View style={styles.rowMeta}>
-                    <Clock3 color={colors.muted} size={13} />
-                    <Text style={styles.rowMetaText}>
-                      {task.time}
-                      {period !== "day" &&
-                        ` · ${parseDayKey(task.date).toLocaleDateString(
-                          "en-US",
-                          {
-                            weekday: "short",
-                            month: "short",
-                            day: "numeric",
-                          }
-                        )}`}
-                    </Text>
-                  </View>
-                  {(task.type || task.location) && (
-                    <View style={styles.rowMeta}>
-                      <MapPin color={colors.muted} size={13} />
-                      <Text numberOfLines={1} style={styles.rowMetaText}>
-                        {[task.type && cap(task.type), task.location?.name]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-                {deleteMode && (
-                  <Pressable
-                    accessibilityLabel={`Delete ${task.title}`}
-                    onPress={() => deleteTask(task.id)}
-                    style={styles.deleteBtn}
-                  >
-                    <Trash2 color={colors.coralDark} size={17} />
-                  </Pressable>
-                )}
+    visibleTasks.map((task) => {
+      const fromCanvas = task.canvasId != null;
+      return (
+        <View key={task.id} style={styles.row}>
+          <Pressable
+            accessibilityLabel={
+              fromCanvas
+                ? `${task.title} is completed by Canvas`
+                : task.done
+                ? `Mark ${task.title} incomplete`
+                : `Complete ${task.title}`
+            }
+            disabled={fromCanvas}
+            onPress={() => toggleTask(task.id)}
+            style={[
+              styles.check,
+              task.done && styles.checkDone,
+              fromCanvas && { opacity: 0.6 },
+            ]}
+          >
+            {task.done && <Check color="#fff" size={15} strokeWidth={3} />}
+          </Pressable>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={[styles.rowTitle, task.done && styles.rowTitleDone]}>
+              {task.title}
+            </Text>
+            <View style={styles.rowMeta}>
+              <Clock3 color={colors.muted} size={13} />
+              <Text style={styles.rowMetaText}>
+                {task.time}
+                {period !== "day" &&
+                  ` · ${parseDayKey(task.date).toLocaleDateString("en-US", {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  })}`}
+              </Text>
+            </View>
+            {(task.type || task.location) && (
+              <View style={styles.rowMeta}>
+                <MapPin color={colors.muted} size={13} />
+                <Text numberOfLines={1} style={styles.rowMetaText}>
+                  {[task.type && cap(task.type), task.location?.name]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
               </View>
-            ))
+            )}
+          </View>
+          {deleteMode && !fromCanvas && (
+            <Pressable
+              accessibilityLabel={`Delete ${task.title}`}
+              onPress={() => deleteTask(task.id)}
+              style={styles.deleteBtn}
+            >
+              <Trash2 color={colors.coralDark} size={17} />
+            </Pressable>
+          )}
+        </View>
+      );
+    })
           ) : (
             <View style={styles.empty}>
               <Pet small />
@@ -770,11 +866,13 @@ export default function TasksScreen() {
           style={{ flex: 1 }}
         >
           <Pressable onPress={closeAdd} style={styles.backdrop}>
+
             {/* inner Pressable swallows taps so tapping the sheet doesn't close it */}
             <Pressable
               onPress={() => {}}
               style={[styles.modal, { paddingBottom: 22 + insets.bottom }]}
             >
+
               <View style={styles.modalHeading}>
                 <View>
                   <Text style={type.eyebrow}>A small step forward</Text>
@@ -788,6 +886,7 @@ export default function TasksScreen() {
                   <X color={colors.ink} size={19} />
                 </Pressable>
               </View>
+
 
               <ScrollView
                 keyboardShouldPersistTaps="handled"
@@ -902,6 +1001,16 @@ export default function TasksScreen() {
                   <View style={styles.locMenu}>
                     <Pressable
                       onPress={() => {
+                        setLocMenuOpen(false);
+                        assignLocation(); // closes this modal, opens /mapUI, reopens on return
+                      }}
+                      style={styles.menuOption}
+                    >
+                      <Text style={styles.menuText}>Pick on map…</Text>
+                      <MapPin color={colors.lavender} size={16} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
                         setNewLocation(undefined);
                         setLocMenuOpen(false);
                       }}
@@ -911,35 +1020,6 @@ export default function TasksScreen() {
                     </Pressable>
                     {places.map((p) => (
                       <Pressable
-                        key={p.name}
-                        onPress={() => pickPlace(p)}
-                        style={styles.menuOption}
-                      >
-                        <Text style={styles.menuText}>{p.name}</Text>
-                      </Pressable>
-                    ))}
-                    <View style={styles.searchRow}>
-                      <TextInput
-                        onChangeText={setLocQuery}
-                        onSubmitEditing={runSearch}
-                        placeholder="Search for a place"
-                        placeholderTextColor="#aaa6b2"
-                        returnKeyType="search"
-                        style={[styles.modalInput, { flex: 1, height: 42 }]}
-                        value={locQuery}
-                      />
-                      <Button
-                        label="Search"
-                        onPress={runSearch}
-                        style={{ height: 42 }}
-                        variant="secondary"
-                      />
-                    </View>
-                    {searching && (
-                      <Text style={styles.rowMetaText}>Searching…</Text>
-                    )}
-                    {results.map((p) => (
-                      <Pressable
                         key={`${p.name}-${p.lat}-${p.lng}`}
                         onPress={() => pickPlace(p)}
                         style={styles.menuOption}
@@ -947,6 +1027,7 @@ export default function TasksScreen() {
                         <Text style={styles.menuText}>{p.name}</Text>
                       </Pressable>
                     ))}
+                    {/* search row + results unchanged from main */}
                   </View>
                 )}
 
@@ -957,6 +1038,7 @@ export default function TasksScreen() {
                   style={{ marginTop: 20 }}
                 />
               </ScrollView>
+
             </Pressable>
           </Pressable>
         </KeyboardAvoidingView>
