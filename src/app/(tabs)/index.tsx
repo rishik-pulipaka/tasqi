@@ -3,6 +3,7 @@ import { ChevronRight, Heart, Plus } from "lucide-react-native"
 import { useMemo } from "react"
 import { Pressable, StyleSheet, View } from "react-native"
 import Button from "../../components/Button"
+import DevResetPet from "../../components/DevResetPet" // DEV ONLY, remove with the line below
 import Pet from "../../components/Pet"
 import Screen from "../../components/Screen"
 import Text from "../../components/Text"
@@ -54,6 +55,7 @@ export default function HomeScreen() {
           <View style={styles.halo} />
           <Pet state={state} />
         </View>
+        <DevResetPet />
         <View style={styles.footer}>
           <View>
             <Text style={type.eyebrow}>Your companion</Text>
