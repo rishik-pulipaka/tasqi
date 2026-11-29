@@ -1,4 +1,3 @@
-
 import * as Location from "expo-location"
 import { useLocalSearchParams, useRouter } from "expo-router"
 import { ChevronLeft } from "lucide-react-native"
@@ -14,7 +13,9 @@ import { getRouteEta } from "../utils/routeETA"
 import type { TaskLocation } from "../utils/taskLocation"
 import { savePendingLocation } from "../utils/taskLocation"
 
+
 const FALLBACK: TaskLocation = { lat: 33.9806, lng: -117.3755 }
+
 
 const buildHtml = (me: TaskLocation | null, center: TaskLocation, pick: boolean, taskColor: string) => `<!DOCTYPE html>
 <html><head>
@@ -33,12 +34,15 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; OpenStreetMap contributors'
 }).addTo(map);
 
+
 function send(o) { window.ReactNativeWebView.postMessage(JSON.stringify(o)); }
+
 
 // the player
 if (ME) {
   L.circleMarker([ME.lat, ME.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
 }
+
 
 // pins for active tasks (React Native calls setTaskPins whenever tasks change)
 var taskLayer = L.layerGroup().addTo(map);
@@ -58,6 +62,7 @@ function fitAll(items) {
   if (pts.length > 1) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 }); }
 }
 
+
 // the pin being dropped
 var pin = null;
 function placePin(ll) {
@@ -70,7 +75,7 @@ function placePin(ll) {
   } else {
     pin.setLatLng(ll);
   }
-    
+   
   send({ type: 'pin', lat: ll.lat, lng: ll.lng });
 }
 var routeLine = null;
@@ -83,9 +88,12 @@ function drawRoute(coords) {
 }
 if (PICK) { map.on('click', function (e) { placePin(e.latlng); }); }
 
+
 send({ type: 'ready' });
 </script>
 </body></html>`
+
+
 
 
 async function describePlace(loc: TaskLocation): Promise<string> {
@@ -105,6 +113,7 @@ async function describePlace(loc: TaskLocation): Promise<string> {
   }
 }
 
+
 export default function MapUIScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -119,8 +128,9 @@ export default function MapUIScreen() {
   const [ready, setReady] = useState(false)
   const [selected, setSelected] = useState<TaskLocation | null>(null)
   const [eta, setEta] = useState<{ miles: number; minutes: number } | null>(null)  
-  const [etaError, setEtaError] = useState<string | null>(null)                     
+  const [etaError, setEtaError] = useState<string | null>(null)                    
   const [etaLoading, setEtaLoading] = useState(false)
+
 
   // Active task pins: not done + has a saved location. Marking a task done removes its pin.
   const activePins = useMemo(
@@ -130,6 +140,7 @@ export default function MapUIScreen() {
         .map((t) => ({ lat: t.location!.lat, lng: t.location!.lng, title: t.title })),
     [tasks],
   )
+
 
   // Get the player's position once. Permission was requested before navigating here,
   // but we ask again so the screen also works if it's opened some other way.
@@ -153,11 +164,13 @@ export default function MapUIScreen() {
     }
   }, [])
 
+
   // Build the page once, after we know where to center it. Later changes are injected, not rebuilt.
   const html = useMemo(
     () => (locating ? "" : buildHtml(me, me ?? FALLBACK, pickMode, colors.lavender)),
     [locating],
   )
+
 
   // Push task pins into the map whenever they change (and once the page says it's ready).
   useEffect(() => {
@@ -193,6 +206,7 @@ export default function MapUIScreen() {
         }
   }, [selected, me, ready, pickMode])
 
+
   const onMessage = (e: WebViewMessageEvent) => {
     try {
       const m = JSON.parse(e.nativeEvent.data)
@@ -202,6 +216,7 @@ export default function MapUIScreen() {
       // ignore malformed messages
     }
   }
+
 
 const confirm = async () => {
   if (!selected || saving) return
@@ -213,10 +228,12 @@ const confirm = async () => {
   } catch (e) {
     console.warn("Save pending location failed:", e) // couldnt save async neeeds to drop a pin again
 
+
   } finally {
     setSaving(false)
   }
 }
+
 
   return (
     <View style={styles.root}>
@@ -236,6 +253,7 @@ const confirm = async () => {
           />
         )}
 
+
         <Pressable
           accessibilityLabel="Back"
           onPress={() => router.back()}
@@ -244,6 +262,7 @@ const confirm = async () => {
           <ChevronLeft color={colors.ink} size={22} />
         </Pressable>
       </View>
+
 
       <View style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}>
         {pickMode ? (
@@ -284,6 +303,7 @@ const confirm = async () => {
     </View>
   )
 }
+
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.paper },
