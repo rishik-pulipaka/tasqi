@@ -10,10 +10,9 @@
  *      wherever Task.ts and User.ts actually live.
  *    - Check that "../../models" exports Location and Pet.
  *
- * 2. userPet (PLACEHOLDER: our backend / auth)
- *    - Hard-coded `new PetModel("pet-1", "Tasqi")`. Replace with the signed-in
- *      user's real pet (AppContext or server), and fix the constructor
- *      arguments if your Pet.ts differs.
+ * 2. Pet (PLACEHOLDER: our backend / auth)
+ *    - Pet data now lives in AppContext (`pet` / `setPet`) and makeUser()
+ *      rebuilds a PetModel from it. Load it from the server once we have one.
  *    - Pet earns coins/health from completed tasks, but components/Pet (the
  *      pet drawn on screen) is not connected to it yet.
  *
@@ -83,7 +82,7 @@ import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
 import { colors, fonts, shadow, type } from "../../theme";
 import type { Period } from "../../types";
-import { Location, Pet as PetModel } from "../../models";
+import { Location, Pet as PetModel, type PetData } from "../../models";
 import { ToDoTask } from "../../models/Task";
 import { User } from "../../models/User";
 import { dayKey, parseDayKey, scopeKeys } from "../../utils/dates";
@@ -232,18 +231,16 @@ const tasksOf = (user: User) => user.getTasks() as ToDoTask[];
 
 // ============================ PLACEHOLDERS (API / SERVER) ============================
 
-// PLACEHOLDER (our backend / auth): the signed-in user's pet. Replace with real
-// data from AppContext or the server, and adjust the arguments if your Pet differs.
-const userPet = new PetModel("pet-1", "Tasqi");
-
 // PLACEHOLDER (device GPS): the user's current position, used by User.checkInToMeeting().
 // Replace with a real reading (e.g. expo-location) before checking in anywhere.
 const userLocation = new Location(0, 0);
 
-// A fresh User for each withUser() call. They all share the same Pet, so
-// rewards from completing tasks build up on it instead of being thrown away.
-function makeUser(): User {
-  return new User("user-1", "tasqi-user", "", userPet, userLocation);
+// A fresh User for each withUser() call. Its Pet is rebuilt from the PetData in
+// AppContext, and withUser() saves the result back, so rewards carry over.
+function makeUser(petData: PetData): User {
+  const pet = new PetModel("pet-1", "Tasqi");
+  pet.restoreState(petData);
+  return new User("user-1", "tasqi-user", "", pet, userLocation);
 }
 
 // PLACEHOLDER (Google Places API): replace with Places Autocomplete + Place Details to get lat/lng.
@@ -329,7 +326,7 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
 
 export default function TasksScreen() {
   const insets = useSafeAreaInsets();
-  const { tasks: contextTasks, setTasks } = useApp();
+  const { tasks: contextTasks, setTasks, pet, setPet } = useApp();
   // Treat context tasks as UiTask so the new optional `type` / `location` fields type-check
   // without editing ../../types. (Adding them to Task in ../../types is the cleaner long-term fix.)
   const tasks = contextTasks as UiTask[];
@@ -432,7 +429,7 @@ export default function TasksScreen() {
 
   // Build a User from the current tasks, let User.ts do the work, then save the result back to state
   const withUser = (change: (user: User) => void) => {
-    const user = makeUser();
+    const user = makeUser(pet);
     // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
     tasks.map(fromUi).forEach((t) => user.addTask(t));
     // Missed deadlines cost the pet health. Each task expires at most once
@@ -440,6 +437,7 @@ export default function TasksScreen() {
     user.checkExpirations();
     change(user);
     setTasks(tasksOf(user).map(toUi));
+    setPet(user.getPet().toData());
   };
 
   const openAdd = () => {
