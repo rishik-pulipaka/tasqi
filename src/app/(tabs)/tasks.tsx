@@ -42,10 +42,8 @@
  *      is running. Load it from the server instead.
  *
  * 9. KNOWN GAPS (not placeholders, but worth fixing)
- *    - tasksOf(user) reads User's private `tasks` field with bracket access.
- *      Replace it with a getter if you add one to User.ts.
- *    - Un-checking then re-checking a task rewards the pet twice. Add a guard
- *      in toggleCompletion() or Task.markAsCompleted().
+ *    - Expirations are only checked when withUser() runs (on add/toggle/delete).
+ *      Also call user.checkExpirations() when the screen gains focus.
  *    - `contextTasks as UiTask[]` in TasksScreen is a type workaround. Add
  *      `type` and `location` to Task in ../../types to remove it.
  * ============================================================================
@@ -123,6 +121,10 @@ type UiTask = {
   type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../../types too
   location?: Place;
   calendarEventId?: string;
+  // Task progress flags (from Task.getProgress()). Kept in UI state so the
+  // reward isn't paid twice and expiry isn't applied twice across rebuilds.
+  rewarded?: boolean;
+  expired?: boolean;
 };
 
 // ToDoTask (from Task.ts) only knows id, title, due date and done-ness.
@@ -173,9 +175,13 @@ function fromUi(t: UiTask): ToDoTask {
     t.title,
     dueDateFromUi(t.date, t.time)
   );
-  // Rehydrating saved state isn't a completion event, so set the flag directly
+  // Rehydrating saved state isn't a completion event, so restoreState() is used
   // instead of markAsCompleted() (which would notify observers).
-  task.isCompleted = t.done;
+  task.restoreState({
+    isCompleted: t.done,
+    rewardGranted: t.rewarded ?? t.done,
+    isExpired: t.expired ?? false,
+  });
   taskMeta.set(task.getTaskId(), {
     time: t.time,
     type: t.type ?? "other",
@@ -200,6 +206,8 @@ function toUi(task: ToDoTask): UiTask {
     type: meta?.type,
     location: meta?.location && toPlace(meta.location),
     calendarEventId: meta?.calendarEventId,
+    rewarded: task.getRewardGranted(),
+    expired: task.getIsExpired(),
   };
 }
 
@@ -219,19 +227,8 @@ function createTask(
   return task;
 }
 
-// The checkbox works both ways: completing goes through markAsCompleted()
-// (so observers get notified); un-checking just clears the flag.
-function toggleCompletion(task: ToDoTask) {
-  if (task.getIsCompleted()) task.isCompleted = false;
-  else task.markAsCompleted();
-}
-
-// User.ts keeps `tasks` private and has no getter, so this reads it back with
-// bracket access (TypeScript allows it). Swap for user.getTasks() if you add one.
-const tasksOf = (user: User) => user["tasks"] as ToDoTask[];
-
-const findTask = (user: User, taskId: string) =>
-  tasksOf(user).find((t) => t.getTaskId() === taskId);
+// Every task on this screen is built by fromUi()/createTask(), so they are all ToDoTasks.
+const tasksOf = (user: User) => user.getTasks() as ToDoTask[];
 
 // ============================ PLACEHOLDERS (API / SERVER) ============================
 
@@ -436,8 +433,11 @@ export default function TasksScreen() {
   // Build a User from the current tasks, let User.ts do the work, then save the result back to state
   const withUser = (change: (user: User) => void) => {
     const user = makeUser();
-    // User.addTask() subscribes the pet to each task (Observer pattern)
+    // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
     tasks.map(fromUi).forEach((t) => user.addTask(t));
+    // Missed deadlines cost the pet health. Each task expires at most once
+    // because the `expired` flag is saved back into UI state below.
+    user.checkExpirations();
     change(user);
     setTasks(tasksOf(user).map(toUi));
   };
@@ -525,11 +525,10 @@ export default function TasksScreen() {
     closeAdd();
   };
 
+  // User.toggleTask() pays the reward only the first time a task is completed,
+  // so un-checking and re-checking can't farm coins.
   const toggleTask = (id: number) =>
-    withUser((user) => {
-      const task = findTask(user, String(id));
-      if (task) toggleCompletion(task);
-    });
+    withUser((user) => user.toggleTask(String(id)));
 
   // The list updates immediately; saved locations are left alone on purpose.
   // If the task was mirrored to the device calendar, its event goes too.

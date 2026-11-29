@@ -21,6 +21,23 @@ describe("Location", () => {
       expect(loc.getRadiusMeters()).toBe(50);
       expect(loc.getAddressName()).toBe("");
     });
+
+    it("accepts the extreme valid coordinates", () => {
+      expect(() => new Location(90, 180)).not.toThrow();
+      expect(() => new Location(-90, -180)).not.toThrow();
+    });
+
+    it.each([
+      ["latitude above 90", 90.1, 0, 50],
+      ["latitude below -90", -91, 0, 50],
+      ["longitude above 180", 0, 180.5, 50],
+      ["longitude below -180", 0, -181, 50],
+      ["a NaN latitude", NaN, 0, 50],
+      ["a negative radius", 0, 0, -1],
+      ["an infinite radius", 0, 0, Infinity],
+    ])("rejects %s", (_label, lat, lng, radius) => {
+      expect(() => new Location(lat, lng, radius)).toThrow(RangeError);
+    });
   });
 
   describe("distanceTo", () => {
@@ -129,6 +146,20 @@ describe("Location", () => {
 
       expect(small.contains(big)).toBe(false);
       expect(big.contains(small)).toBe(true);
+    });
+
+    it("widens the fence by the GPS accuracy", () => {
+      // 0.0011° of latitude ≈ 122 m, just outside the 100 m fence
+      const edge = new Location(33.9748, -117.3281);
+
+      expect(center.contains(edge)).toBe(false);
+      expect(center.contains(edge, 10)).toBe(false);
+      expect(center.contains(edge, 30)).toBe(true);
+    });
+
+    it.each([-50, NaN])("ignores a GPS accuracy of %p", (accuracy) => {
+      const edge = new Location(33.9748, -117.3281);
+      expect(center.contains(edge, accuracy)).toBe(false);
     });
 
     it("with a radius of 0, only contains the exact same point", () => {

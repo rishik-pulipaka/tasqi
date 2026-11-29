@@ -5,112 +5,86 @@ import {
   Location,
   Pet,
   Shop,
+  Theme,
   User,
 } from "../../src/models";
 
 const makeUser = (coins = 0) => {
   const pet = new Pet("p1", "Mochi");
-  pet.addCoins(coins);
-  const user = new User(
-    "u1",
-    "christian",
-    "christian@example.com",
-    pet,
-    new Location(0, 0)
-  );
+  if (coins > 0) pet.addCoins(coins);
+  const user = new User("u1", "christian", "christian@example.com", pet, new Location(0, 0));
   return { user, pet };
 };
 
-// User has no getter for its inventory, so read the private field directly.
-const inventoryOf = (user: User) => user["inventory"];
+const hat = () => new Accessory("a1", "Party Hat", 100, "head");
+const scarf = () => new Accessory("a2", "Scarf", 100, "neck");
+const pass = () => new FreeBeDay("f1", "Day Off", 50);
+const darkTheme = () => new Theme("t1", "Midnight", 200, "dark");
+
+const stockedShop = () => {
+  const shop = new Shop("s1");
+  shop.addItemToCatalog(hat());
+  shop.addItemToCatalog(scarf());
+  shop.addItemToCatalog(pass());
+  shop.addItemToCatalog(darkTheme());
+  return shop;
+};
 
 // ----------------------------------------------------------------------------
-// Accessory
+// Items
 // ----------------------------------------------------------------------------
-describe("Accessory", () => {
-  it("stores its values and is typed as an ACCESSORY", () => {
-    const hat = new Accessory("a1", "Party Hat", 100, "head");
-
-    expect(hat.getItemId()).toBe("a1");
-    expect(hat.getName()).toBe("Party Hat");
-    expect(hat.getPriceInCoins()).toBe(100);
-    expect(hat.getSlot()).toBe("head");
-    expect(hat.getItemType()).toBe(ItemType.ACCESSORY);
+describe("Item validation", () => {
+  it.each([
+    ["an empty id", () => new Accessory("", "Hat", 10, "head")],
+    ["an empty name", () => new Accessory("a1", " ", 10, "head")],
+    ["a negative price", () => new Accessory("a1", "Hat", -10, "head")],
+    ["a fractional price", () => new Accessory("a1", "Hat", 9.99, "head")],
+    ["an empty accessory slot", () => new Accessory("a1", "Hat", 10, "")],
+    ["a FreeBeDay protecting 0 days", () => new FreeBeDay("f1", "Pass", 10, 0)],
+    ["an empty theme key", () => new Theme("t1", "Theme", 10, "")],
+  ])("rejects %s", (_label, build) => {
+    expect(build).toThrow();
   });
 
-  it("equips itself on the pet when its effect is applied", () => {
-    const pet = new Pet("p1", "Mochi");
-    const hat = new Accessory("a1", "Party Hat", 100, "head");
-    const equipSpy = jest.spyOn(pet, "equipAccessory");
-
-    hat.applyEffect(pet);
-
-    expect(equipSpy).toHaveBeenCalledWith(hat);
-    expect(pet["equippedAccessories"].get("head")).toBe(hat);
-  });
-
-  it("replaces an accessory already in the same slot", () => {
-    const pet = new Pet("p1", "Mochi");
-    const hat = new Accessory("a1", "Party Hat", 100, "head");
-    const crown = new Accessory("a2", "Crown", 500, "head");
-
-    hat.applyEffect(pet);
-    crown.applyEffect(pet);
-
-    expect(pet["equippedAccessories"].get("head")).toBe(crown);
-    expect(pet["equippedAccessories"].size).toBe(1);
-  });
-
-  it("keeps accessories in different slots side by side", () => {
-    const pet = new Pet("p1", "Mochi");
-    const hat = new Accessory("a1", "Party Hat", 100, "head");
-    const scarf = new Accessory("a2", "Scarf", 80, "neck");
-
-    hat.applyEffect(pet);
-    scarf.applyEffect(pet);
-
-    expect(pet["equippedAccessories"].get("head")).toBe(hat);
-    expect(pet["equippedAccessories"].get("neck")).toBe(scarf);
+  it("allows a free item", () => {
+    expect(new Accessory("a0", "Sticker", 0, "badge").getPriceInCoins()).toBe(0);
   });
 });
 
-// ----------------------------------------------------------------------------
-// FreeBeDay
-// ----------------------------------------------------------------------------
+describe("Accessory", () => {
+  it("stores its values, is an ACCESSORY, and is not consumable", () => {
+    const item = hat();
+
+    expect(item.getItemId()).toBe("a1");
+    expect(item.getName()).toBe("Party Hat");
+    expect(item.getPriceInCoins()).toBe(100);
+    expect(item.getSlot()).toBe("head");
+    expect(item.getItemType()).toBe(ItemType.ACCESSORY);
+    expect(item.isConsumable()).toBe(false);
+  });
+});
+
 describe("FreeBeDay", () => {
-  it("stores its values and is typed as a FREEBE_DAY", () => {
-    const pass = new FreeBeDay("f1", "Day Off", 250, 2);
+  it("stores its values, is a FREEBE_DAY, and is consumable", () => {
+    const item = new FreeBeDay("f1", "Weekend Pass", 120, 2);
 
-    expect(pass.getItemId()).toBe("f1");
-    expect(pass.getName()).toBe("Day Off");
-    expect(pass.getPriceInCoins()).toBe(250);
-    expect(pass.getItemType()).toBe(ItemType.FREEBE_DAY);
-    expect(pass["inactiveDaysProtected"]).toBe(2);
+    expect(item.getItemType()).toBe(ItemType.FREEBE_DAY);
+    expect(item.getInactiveDaysProtected()).toBe(2);
+    expect(item.isConsumable()).toBe(true);
   });
 
-  it("protects 1 inactive day by default", () => {
-    const pass = new FreeBeDay("f1", "Day Off", 250);
-    expect(pass["inactiveDaysProtected"]).toBe(1);
+  it("protects 1 day by default", () => {
+    expect(pass().getInactiveDaysProtected()).toBe(1);
   });
+});
 
-  it("is consumed when its effect is applied", () => {
-    const pass = new FreeBeDay("f1", "Day Off", 250);
-    const consumeSpy = jest.spyOn(pass, "consume");
+describe("Theme", () => {
+  it("stores its key, is a THEME, and is not consumable", () => {
+    const item = darkTheme();
 
-    pass.applyEffect(new Pet("p1", "Mochi"));
-
-    expect(consumeSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not change the pet's health or coins when applied", () => {
-    const pet = new Pet("p1", "Mochi");
-    pet.addCoins(40);
-    pet.applyHealthChange(-30);
-
-    new FreeBeDay("f1", "Day Off", 250).applyEffect(pet);
-
-    expect(pet.getCoins()).toBe(40);
-    expect(pet.getCurrentHealth()).toBe(70);
+    expect(item.getThemeKey()).toBe("dark");
+    expect(item.getItemType()).toBe(ItemType.THEME);
+    expect(item.isConsumable()).toBe(false);
   });
 });
 
@@ -125,102 +99,164 @@ describe("Shop", () => {
 
     it("lists items in the order they were added", () => {
       const shop = new Shop("s1");
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
-      const pass = new FreeBeDay("f1", "Day Off", 250);
+      const a = hat();
+      const b = pass();
+      shop.addItemToCatalog(a);
+      shop.addItemToCatalog(b);
 
-      shop.addItemToCatalog(hat);
-      shop.addItemToCatalog(pass);
+      expect(shop.getCatalog()).toEqual([a, b]);
+    });
 
-      expect(shop.getCatalog()).toEqual([hat, pass]);
+    it("rejects a second item with the same id", () => {
+      const shop = new Shop("s1");
+      expect(shop.addItemToCatalog(hat())).toBe(true);
+      expect(shop.addItemToCatalog(new Accessory("a1", "Other Hat", 5, "head"))).toBe(false);
+      expect(shop.getCatalog()).toHaveLength(1);
+    });
+
+    it("getCatalog() returns a copy", () => {
+      const shop = stockedShop();
+      shop.getCatalog().length = 0;
+      expect(shop.getCatalog()).toHaveLength(4);
+    });
+
+    it("finds items by id and by type", () => {
+      const shop = stockedShop();
+
+      expect(shop.getItemById("a2")?.getName()).toBe("Scarf");
+      expect(shop.getItemById("missing")).toBeUndefined();
+      expect(shop.getCatalogByType(ItemType.ACCESSORY).map((i) => i.getItemId())).toEqual([
+        "a1",
+        "a2",
+      ]);
+    });
+
+    it("removes items by id", () => {
+      const shop = stockedShop();
+
+      expect(shop.removeItemFromCatalog("a1")).toBe(true);
+      expect(shop.getItemById("a1")).toBeUndefined();
+      expect(shop.removeItemFromCatalog("a1")).toBe(false);
     });
   });
 
   describe("purchaseItem", () => {
-    it("succeeds when the pet has more coins than the price", () => {
-      const shop = new Shop("s1");
+    it("succeeds when the pet can afford it", () => {
+      const shop = stockedShop();
       const { user, pet } = makeUser(150);
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
 
-      expect(shop.purchaseItem(user, hat)).toBe(true);
+      expect(shop.purchaseItem(user, "a1")).toBe("SUCCESS");
       expect(pet.getCoins()).toBe(50);
-      expect(inventoryOf(user)).toEqual([hat]);
+      expect(user.ownsItem("a1")).toBe(true);
     });
 
-    it("succeeds when the pet has exactly the price", () => {
-      const shop = new Shop("s1");
+    it("succeeds with exactly enough coins", () => {
+      const shop = stockedShop();
       const { user, pet } = makeUser(100);
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
 
-      expect(shop.purchaseItem(user, hat)).toBe(true);
+      expect(shop.purchaseItem(user, "a1")).toBe("SUCCESS");
       expect(pet.getCoins()).toBe(0);
     });
 
-    it("fails without changing anything when the pet cannot afford it", () => {
-      const shop = new Shop("s1");
+    it("reports INSUFFICIENT_COINS and changes nothing", () => {
+      const shop = stockedShop();
       const { user, pet } = makeUser(99);
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
-      const effectSpy = jest.spyOn(hat, "applyEffect");
 
-      expect(shop.purchaseItem(user, hat)).toBe(false);
+      expect(shop.purchaseItem(user, "a1")).toBe("INSUFFICIENT_COINS");
       expect(pet.getCoins()).toBe(99);
-      expect(inventoryOf(user)).toEqual([]);
-      expect(effectSpy).not.toHaveBeenCalled();
+      expect(user.getInventory()).toEqual([]);
+    });
+
+    it("reports NOT_IN_CATALOG for an item the shop doesn't sell", () => {
+      const shop = stockedShop();
+      const { user, pet } = makeUser(500);
+
+      expect(shop.purchaseItem(user, "not-sold")).toBe("NOT_IN_CATALOG");
+      expect(pet.getCoins()).toBe(500);
+    });
+
+    it("reports ALREADY_OWNED for an accessory the user has", () => {
+      const shop = stockedShop();
+      const { user, pet } = makeUser(500);
+      shop.purchaseItem(user, "a1");
+
+      expect(shop.purchaseItem(user, "a1")).toBe("ALREADY_OWNED");
+      expect(pet.getCoins()).toBe(400);
+      expect(user.countItem("a1")).toBe(1);
+    });
+
+    it("reports ALREADY_OWNED for a theme the user has", () => {
+      const shop = stockedShop();
+      const { user } = makeUser(500);
+      shop.purchaseItem(user, "t1");
+
+      expect(shop.purchaseItem(user, "t1")).toBe("ALREADY_OWNED");
+    });
+
+    it("lets FreeBeDays stack", () => {
+      const shop = stockedShop();
+      const { user, pet } = makeUser(150);
+
+      expect(shop.purchaseItem(user, "f1")).toBe("SUCCESS");
+      expect(shop.purchaseItem(user, "f1")).toBe("SUCCESS");
+      expect(shop.purchaseItem(user, "f1")).toBe("SUCCESS");
+
+      expect(user.countItem("f1")).toBe(3);
+      expect(pet.getCoins()).toBe(0);
     });
 
     it("lets a pet with no coins take a free item", () => {
       const shop = new Shop("s1");
+      shop.addItemToCatalog(new Accessory("a0", "Sticker", 0, "badge"));
       const { user } = makeUser(0);
-      const freebie = new Accessory("a0", "Sticker", 0, "badge");
 
-      expect(shop.purchaseItem(user, freebie)).toBe(true);
-      expect(inventoryOf(user)).toEqual([freebie]);
+      expect(shop.purchaseItem(user, "a0")).toBe("SUCCESS");
     });
 
-    it("applies the item's effect to the user's pet", () => {
-      const shop = new Shop("s1");
-      const { user, pet } = makeUser(100);
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
-      const effectSpy = jest.spyOn(hat, "applyEffect");
+    it("does not equip or use the item automatically", () => {
+      const shop = stockedShop();
+      const { user, pet } = makeUser(500);
 
-      shop.purchaseItem(user, hat);
+      shop.purchaseItem(user, "a1");
+      shop.purchaseItem(user, "f1");
 
-      expect(effectSpy).toHaveBeenCalledWith(pet);
-      expect(pet["equippedAccessories"].get("head")).toBe(hat);
+      expect(pet.getAccessory("head")).toBeUndefined();
+      expect(user.countItem("f1")).toBe(1);
+      expect(user.getProtectedDays()).toEqual([]);
     });
 
-    it("consumes a FreeBeDay when it is bought", () => {
-      const shop = new Shop("s1");
-      const { user } = makeUser(300);
-      const pass = new FreeBeDay("f1", "Day Off", 250);
-      const consumeSpy = jest.spyOn(pass, "consume");
+    it("charges the catalog price", () => {
+      const shop = stockedShop();
+      const { user, pet } = makeUser(300);
 
-      expect(shop.purchaseItem(user, pass)).toBe(true);
-      expect(consumeSpy).toHaveBeenCalledTimes(1);
+      shop.purchaseItem(user, "t1");
+
+      expect(pet.getCoins()).toBe(100);
     });
 
-    it("deducts coins across several purchases until the pet runs out", () => {
-      const shop = new Shop("s1");
+    it("deducts across several purchases until coins run out", () => {
+      const shop = stockedShop();
       const { user, pet } = makeUser(250);
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
-      const scarf = new Accessory("a2", "Scarf", 100, "neck");
-      const crown = new Accessory("a3", "Crown", 100, "head");
 
-      expect(shop.purchaseItem(user, hat)).toBe(true);
-      expect(shop.purchaseItem(user, scarf)).toBe(true);
-      expect(shop.purchaseItem(user, crown)).toBe(false);
+      expect(shop.purchaseItem(user, "a1")).toBe("SUCCESS");
+      expect(shop.purchaseItem(user, "a2")).toBe("SUCCESS");
+      expect(shop.purchaseItem(user, "t1")).toBe("INSUFFICIENT_COINS");
 
       expect(pet.getCoins()).toBe(50);
-      expect(inventoryOf(user)).toEqual([hat, scarf]);
+      expect(user.getInventory().map((i) => i.getItemId())).toEqual(["a1", "a2"]);
     });
+  });
 
-    it("does not require the item to be in the catalog", () => {
-      // Documents current behavior: purchaseItem never checks the catalog.
-      const shop = new Shop("s1");
-      const { user } = makeUser(100);
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
+  describe("canPurchase", () => {
+    it("predicts the result without buying", () => {
+      const shop = stockedShop();
+      const { user, pet } = makeUser(100);
 
-      expect(shop.getCatalog()).not.toContain(hat);
-      expect(shop.purchaseItem(user, hat)).toBe(true);
+      expect(shop.canPurchase(user, "a1")).toBe("SUCCESS");
+      expect(shop.canPurchase(user, "t1")).toBe("INSUFFICIENT_COINS");
+      expect(shop.canPurchase(user, "zzz")).toBe("NOT_IN_CATALOG");
+      expect(pet.getCoins()).toBe(100);
+      expect(user.getInventory()).toEqual([]);
     });
   });
 });
