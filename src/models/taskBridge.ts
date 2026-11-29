@@ -1,0 +1,178 @@
+import { Location } from "./Location";
+import { Pet, type PetData } from "./Pet";
+import { ToDoTask } from "./Task";
+import { User } from "./User";
+import { dayKey, parseDayKey } from "../utils/dates";
+
+// ----------------------------------------------------------------------------
+// UI <-> MODEL BRIDGE
+// Moves tasks between the plain, serializable shape kept in React state
+// (UiTask) and the model classes (ToDoTask / User / Pet), so screens and
+// AppContext can share the same logic. Moved out of app/(tabs)/tasks.tsx.
+// ----------------------------------------------------------------------------
+
+export type TaskType = "meeting" | "class" | "assignment" | "chore" | "other";
+export const TASK_TYPES: TaskType[] = [
+  "meeting",
+  "class",
+  "assignment",
+  "chore",
+  "other",
+];
+
+// Plain, serializable shape for UI state and the server (lat/lng come back from
+// Google Maps). Use toLocation() / toPlace() to move to and from the Location class.
+export type Place = { name: string; lat: number; lng: number };
+
+export type UiTask = {
+  id: number;
+  title: string;
+  time: string;
+  date: string;
+  done: boolean;
+  type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../types too
+  location?: Place;
+  calendarEventId?: string;
+  // Task progress flags (from Task.getProgress()). Kept in UI state so the
+  // reward isn't paid twice and expiry isn't applied twice across rebuilds.
+  rewarded?: boolean;
+  expired?: boolean;
+};
+
+// ToDoTask (from Task.ts) only knows id, title, due date and done-ness.
+// The extra things the Tasks screen shows (time label, type, location, calendar
+// event id) live in this side table keyed by taskId, so they survive the
+// UiTask -> ToDoTask -> UiTask round trip done in runWithUser().
+type TaskMeta = {
+  time: string;
+  type: TaskType;
+  location?: Location;
+  calendarEventId?: string;
+};
+export const taskMeta = new Map<string, TaskMeta>();
+
+export const formatTime = (d: Date) =>
+  d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+// Place (UI / Google Maps shape) <-> Location (class from Location.ts).
+// Place has no radius, so Location's default geofence radius is used.
+function toLocation(place: Place): Location {
+  return new Location(place.lat, place.lng, undefined, place.name);
+}
+
+function toPlace(location: Location): Place {
+  return {
+    name: location.getAddressName(),
+    lat: location.getLatitude(),
+    lng: location.getLongitude(),
+  };
+}
+
+// "9:00 AM" + a day key -> a real Date, so dueDate carries the time of day too
+function dueDateFromUi(date: string, time: string): Date {
+  const d = parseDayKey(date);
+  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(time);
+  if (!m) {
+    d.setHours(12, 0, 0, 0); // unknown time label: fall back to noon
+    return d;
+  }
+  let h = Number(m[1]);
+  const suffix = m[3]?.toUpperCase();
+  if (suffix) h = (h % 12) + (suffix === "PM" ? 12 : 0);
+  d.setHours(h, Number(m[2]), 0, 0);
+  return d;
+}
+
+// UI shape -> ToDoTask
+function fromUi(t: UiTask): ToDoTask {
+  const task = new ToDoTask(
+    String(t.id),
+    t.title,
+    dueDateFromUi(t.date, t.time)
+  );
+  // Rehydrating saved state isn't a completion event, so restoreState() is used
+  // instead of markAsCompleted() (which would notify observers).
+  task.restoreState({
+    isCompleted: t.done,
+    rewardGranted: t.rewarded ?? t.done,
+    isExpired: t.expired ?? false,
+  });
+  taskMeta.set(task.getTaskId(), {
+    time: t.time,
+    type: t.type ?? "other",
+    location: t.location && toLocation(t.location),
+    calendarEventId: t.calendarEventId,
+  });
+  return task;
+}
+
+// ToDoTask -> UI shape
+export function toUi(task: ToDoTask): UiTask {
+  const due = task.getDueDate();
+  const meta = taskMeta.get(task.getTaskId());
+  return {
+    id: Number(task.getTaskId()),
+    title: task.getTitle(),
+    time: meta?.time ?? formatTime(due),
+    date: dayKey(
+      new Date(due.getFullYear(), due.getMonth(), due.getDate(), 12)
+    ),
+    done: task.getIsCompleted(),
+    type: meta?.type,
+    location: meta?.location && toPlace(meta.location),
+    calendarEventId: meta?.calendarEventId,
+    rewarded: task.getRewardGranted(),
+    expired: task.getIsExpired(),
+  };
+}
+
+// Brand-new task from the "Add a new task" form
+export function createTask(
+  title: string,
+  when: Date,
+  type: TaskType,
+  location?: Place
+): ToDoTask {
+  const task = new ToDoTask(String(Date.now()), title, new Date(when));
+  taskMeta.set(task.getTaskId(), {
+    time: formatTime(when),
+    type,
+    location: location && toLocation(location),
+  });
+  return task;
+}
+
+// Every task here is built by fromUi()/createTask(), so they are all ToDoTasks.
+const tasksOf = (user: User) => user.getTasks() as ToDoTask[];
+
+// PLACEHOLDER (device GPS): the user's current position, used by User.checkInToMeeting().
+// Replace with a real reading (e.g. expo-location) before checking in anywhere.
+const userLocation = new Location(0, 0);
+
+// PLACEHOLDER (our backend / auth): user id, username and email are dummy values.
+// The Pet is rebuilt from the PetData in AppContext so rewards carry over.
+function makeUser(petData: PetData): User {
+  const pet = new Pet("pet-1", "Tasqi");
+  pet.restoreState(petData);
+  return new User("user-1", "tasqi-user", "", pet, userLocation);
+}
+
+/**
+ * Builds a User from plain tasks + pet data, applies any missed deadlines,
+ * runs `change`, and returns the new plain state. Pure apart from taskMeta,
+ * so callers decide how to save it (setTasks/setPet in React).
+ */
+export function runWithUser(
+  tasks: UiTask[],
+  pet: PetData,
+  change: (user: User) => void = () => {}
+): { tasks: UiTask[]; pet: PetData } {
+  const user = makeUser(pet);
+  // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
+  tasks.map(fromUi).forEach((t) => user.addTask(t));
+  // Missed deadlines cost the pet health. Each task expires at most once
+  // because the `expired` flag is saved back into UI state.
+  user.checkExpirations();
+  change(user);
+  return { tasks: tasksOf(user).map(toUi), pet: user.getPet().toData() };
+}
