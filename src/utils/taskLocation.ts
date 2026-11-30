@@ -1,6 +1,7 @@
+
 import AsyncStorage from "@react-native-async-storage/async-storage";
  
-export type TaskLocation = { lat: number; lng: number }
+export type TaskLocation = { lat: number; lng: number; name?: string }
  
 const KEY = "pending_task_location"
  

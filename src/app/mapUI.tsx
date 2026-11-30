@@ -1,4 +1,3 @@
-
 import * as Location from "expo-location"
 import { useLocalSearchParams, useRouter } from "expo-router"
 import { ChevronLeft } from "lucide-react-native"
@@ -14,7 +13,9 @@ import { getRouteEta } from "../utils/routeETA"
 import type { TaskLocation } from "../utils/taskLocation"
 import { savePendingLocation } from "../utils/taskLocation"
 
+
 const FALLBACK: TaskLocation = { lat: 33.9806, lng: -117.3755 }
+
 
 const buildHtml = (me: TaskLocation | null, center: TaskLocation, pick: boolean, taskColor: string) => `<!DOCTYPE html>
 <html><head>
@@ -33,12 +34,15 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; OpenStreetMap contributors'
 }).addTo(map);
 
+
 function send(o) { window.ReactNativeWebView.postMessage(JSON.stringify(o)); }
+
 
 // the player
 if (ME) {
   L.circleMarker([ME.lat, ME.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map);
 }
+
 
 // pins for active tasks (React Native calls setTaskPins whenever tasks change)
 var taskLayer = L.layerGroup().addTo(map);
@@ -58,6 +62,7 @@ function fitAll(items) {
   if (pts.length > 1) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 }); }
 }
 
+
 // the pin being dropped
 var pin = null;
 function placePin(ll) {
@@ -70,7 +75,7 @@ function placePin(ll) {
   } else {
     pin.setLatLng(ll);
   }
-    
+   
   send({ type: 'pin', lat: ll.lat, lng: ll.lng });
 }
 var routeLine = null;
@@ -83,9 +88,31 @@ function drawRoute(coords) {
 }
 if (PICK) { map.on('click', function (e) { placePin(e.latlng); }); }
 
+
 send({ type: 'ready' });
 </script>
 </body></html>`
+
+
+
+
+async function describePlace(loc: TaskLocation): Promise<string> {
+  const fallback = `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`
+  try {
+    const [a] = await Promise.race([
+      Location.reverseGeocodeAsync({ latitude: loc.lat, longitude: loc.lng }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000)),
+    ])
+    if (!a) return fallback
+    const parts = [a.name, a.city ?? a.subregion].filter(
+      (p, i, arr): p is string => !!p && arr.indexOf(p) === i,
+    )
+    return parts.length ? parts.join(", ") : fallback
+  } catch {
+    return fallback
+  }
+}
+
 
 export default function MapUIScreen() {
   const router = useRouter()
@@ -93,7 +120,7 @@ export default function MapUIScreen() {
   const { pick } = useLocalSearchParams<{ pick?: string }>()
   const pickMode = pick === "1"
   const { tasks } = useApp()
-
+  const [saving, setSaving] = useState(false)
   const web = useRef<WebView>(null)
   const fitted = useRef(false)
   const [me, setMe] = useState<TaskLocation | null>(null)
@@ -101,17 +128,19 @@ export default function MapUIScreen() {
   const [ready, setReady] = useState(false)
   const [selected, setSelected] = useState<TaskLocation | null>(null)
   const [eta, setEta] = useState<{ miles: number; minutes: number } | null>(null)  
-  const [etaError, setEtaError] = useState<string | null>(null)                     
+  const [etaError, setEtaError] = useState<string | null>(null)                    
   const [etaLoading, setEtaLoading] = useState(false)
+
 
   // Active task pins: not done + has a saved location. Marking a task done removes its pin.
   const activePins = useMemo(
     () =>
       tasks
-        .filter((t) => !t.done && t.location)
+        .filter((t) => !t.done && !t.deleted && t.location)
         .map((t) => ({ lat: t.location!.lat, lng: t.location!.lng, title: t.title })),
-    [locating, me, pickMode],
+    [tasks],
   )
+
 
   // Get the player's position once. Permission was requested before navigating here,
   // but we ask again so the screen also works if it's opened some other way.
@@ -135,11 +164,13 @@ export default function MapUIScreen() {
     }
   }, [])
 
+
   // Build the page once, after we know where to center it. Later changes are injected, not rebuilt.
   const html = useMemo(
     () => (locating ? "" : buildHtml(me, me ?? FALLBACK, pickMode, colors.lavender)),
     [locating],
   )
+
 
   // Push task pins into the map whenever they change (and once the page says it's ready).
   useEffect(() => {
@@ -175,6 +206,7 @@ export default function MapUIScreen() {
         }
   }, [selected, me, ready, pickMode])
 
+
   const onMessage = (e: WebViewMessageEvent) => {
     try {
       const m = JSON.parse(e.nativeEvent.data)
@@ -185,11 +217,23 @@ export default function MapUIScreen() {
     }
   }
 
-  const confirm = async () => {
-    if (!selected) return
-    await savePendingLocation(selected) // stored asynchronously; Add Task picks it up on focus
+
+const confirm = async () => {
+  if (!selected || saving) return
+  setSaving(true)
+  try {
+    const name = await describePlace(selected)
+    await savePendingLocation({ ...selected, name })
     router.back()
+  } catch (e) {
+    console.warn("Save pending location failed:", e) // couldnt save async neeeds to drop a pin again
+
+
+  } finally {
+    setSaving(false)
   }
+}
+
 
   return (
     <View style={styles.root}>
@@ -209,6 +253,7 @@ export default function MapUIScreen() {
           />
         )}
 
+
         <Pressable
           accessibilityLabel="Back"
           onPress={() => router.back()}
@@ -217,6 +262,7 @@ export default function MapUIScreen() {
           <ChevronLeft color={colors.ink} size={22} />
         </Pressable>
       </View>
+
 
       <View style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}>
         {pickMode ? (
@@ -236,7 +282,7 @@ export default function MapUIScreen() {
                         : (etaError ?? "")}
                 </Text>
             )}
-            <Button disabled={!selected} label="Use this location" onPress={confirm} style={{ marginTop: 12 }} />
+            <Button disabled={!selected || saving} label={saving ? "Saving…" : "Use this location"} onPress={confirm} style={{ marginTop: 12 }} />
           </>
         ) : (
           <>
@@ -257,6 +303,7 @@ export default function MapUIScreen() {
     </View>
   )
 }
+
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.paper },
