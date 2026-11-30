@@ -1,9 +1,32 @@
+import { Image } from "expo-image"
 import Svg, { Circle, Path } from "react-native-svg"
+import { PetState } from "../models"
 import { colors } from "../theme"
 
-export default function Pet({ small = false }: { small?: boolean }) {
+// One image per pet state (assets/images/pet/). Swap the files to change the art.
+const PET_IMAGES: Record<PetState, number> = {
+  [PetState.HYPED]: require("../../assets/images/pet/hyped.png"),
+  [PetState.REGULAR]: require("../../assets/images/pet/regular.png"),
+  [PetState.SAD]: require("../../assets/images/pet/sad.png"),
+  [PetState.DYING]: require("../../assets/images/pet/dying.png"),
+  [PetState.DEAD_PASSED_OUT]: require("../../assets/images/pet/dead.png"),
+}
+
+// Without `state` this draws the original SVG pet (used on Tasks, Shop and Login)
+export default function Pet({ small = false, state }: { small?: boolean; state?: PetState }) {
   const width = small ? 115 : 236
   const height = small ? 105 : 218
+
+  if (state) {
+    return (
+      <Image
+        accessibilityLabel={`Tasqi, your digital pet (${state.toLowerCase()})`}
+        contentFit="contain"
+        source={PET_IMAGES[state]}
+        style={{ width, height }}
+      />
+    )
+  }
 
   return (
     <Svg

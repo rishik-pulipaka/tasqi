@@ -10,20 +10,11 @@
  *      wherever Task.ts and User.ts actually live.
  *    - Check that "../../models" exports Location and Pet.
  *
- * 2. userPet (PLACEHOLDER: our backend / auth)
- *    - Hard-coded `new PetModel("pet-1", "Tasqi")`. Replace with the signed-in
- *      user's real pet (AppContext or server), and fix the constructor
- *      arguments if your Pet.ts differs.
- *    - Pet earns coins/health from completed tasks, but components/Pet (the
- *      pet drawn on screen) is not connected to it yet.
- *
- * 3. makeUser() (PLACEHOLDER: our backend / auth)
- *    - User id, username and email are dummy values ("user-1", "tasqi-user", "").
- *      Replace with the real signed-in user.
- *
- * 4. userLocation (PLACEHOLDER: device GPS)
- *    - Hard-coded `new Location(0, 0)`. Replace with a real position
- *      (e.g. expo-location) before using User.checkInToMeeting().
+ * 2-4. Pet, makeUser(), userLocation (PLACEHOLDERS: backend / auth / GPS)
+ *    - Moved to ../../models/taskBridge.ts along with fromUi/toUi, so
+ *      AppContext can run the same task logic. Pet data lives in AppContext
+ *      (`pet` / `setPet`); makeUser() rebuilds a Pet from it.
+ *    - components/Pet (the pet drawn on screen) is not connected yet.
  *
  * 5. searchPlaces() (PLACEHOLDER: Google Places API)
  *    - Currently returns the typed query with lat/lng of 0,0. Replace with
@@ -83,10 +74,19 @@ import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
 import { colors, fonts, shadow, type } from "../../theme";
 import type { Period } from "../../types";
-import { Location, Pet as PetModel } from "../../models";
-import { ToDoTask } from "../../models/Task";
-import { User } from "../../models/User";
-import { dayKey, parseDayKey, scopeKeys } from "../../utils/dates";
+import type { ToDoTask } from "../../models/Task";
+import type { User } from "../../models/User";
+import {
+  createTask,
+  formatTime,
+  runWithUser,
+  TASK_TYPES,
+  taskMeta,
+  type Place,
+  type TaskType,
+  type UiTask,
+} from "../../models/taskBridge";
+import { parseDayKey, scopeKeys } from "../../utils/dates";
 import {
   createCalendarEvent,
   deleteCalendarEvent,
@@ -97,154 +97,6 @@ import {
 } from "../../utils/calendar";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-
-// --- Backend classes (from the class diagram, trimmed to what we need for now) ---
-type TaskType = "meeting" | "class" | "assignment" | "chore" | "other";
-const TASK_TYPES: TaskType[] = [
-  "meeting",
-  "class",
-  "assignment",
-  "chore",
-  "other",
-];
-
-// Plain, serializable shape for UI state and the server (lat/lng come back from
-// Google Maps). Use toLocation() / toPlace() to move to and from the Location class.
-type Place = { name: string; lat: number; lng: number };
-
-type UiTask = {
-  id: number;
-  title: string;
-  time: string;
-  date: string;
-  done: boolean;
-  type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../../types too
-  location?: Place;
-  calendarEventId?: string;
-  // Task progress flags (from Task.getProgress()). Kept in UI state so the
-  // reward isn't paid twice and expiry isn't applied twice across rebuilds.
-  rewarded?: boolean;
-  expired?: boolean;
-};
-
-// ToDoTask (from Task.ts) only knows id, title, due date and done-ness.
-// The extra things this screen shows (time label, type, location, calendar
-// event id) live in this side table keyed by taskId, so they survive the
-// UiTask -> ToDoTask -> UiTask round trip done in withUser().
-type TaskMeta = {
-  time: string;
-  type: TaskType;
-  location?: Location;
-  calendarEventId?: string;
-};
-const taskMeta = new Map<string, TaskMeta>();
-
-// Place (UI / Google Maps shape) <-> Location (class from Location.ts).
-// Place has no radius, so Location's default geofence radius is used.
-function toLocation(place: Place): Location {
-  return new Location(place.lat, place.lng, undefined, place.name);
-}
-
-function toPlace(location: Location): Place {
-  return {
-    name: location.getAddressName(),
-    lat: location.getLatitude(),
-    lng: location.getLongitude(),
-  };
-}
-
-// "9:00 AM" + a day key -> a real Date, so dueDate carries the time of day too
-function dueDateFromUi(date: string, time: string): Date {
-  const d = parseDayKey(date);
-  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(time);
-  if (!m) {
-    d.setHours(12, 0, 0, 0); // unknown time label: fall back to noon
-    return d;
-  }
-  let h = Number(m[1]);
-  const suffix = m[3]?.toUpperCase();
-  if (suffix) h = (h % 12) + (suffix === "PM" ? 12 : 0);
-  d.setHours(h, Number(m[2]), 0, 0);
-  return d;
-}
-
-// UI shape -> ToDoTask
-function fromUi(t: UiTask): ToDoTask {
-  const task = new ToDoTask(
-    String(t.id),
-    t.title,
-    dueDateFromUi(t.date, t.time)
-  );
-  // Rehydrating saved state isn't a completion event, so restoreState() is used
-  // instead of markAsCompleted() (which would notify observers).
-  task.restoreState({
-    isCompleted: t.done,
-    rewardGranted: t.rewarded ?? t.done,
-    isExpired: t.expired ?? false,
-  });
-  taskMeta.set(task.getTaskId(), {
-    time: t.time,
-    type: t.type ?? "other",
-    location: t.location && toLocation(t.location),
-    calendarEventId: t.calendarEventId,
-  });
-  return task;
-}
-
-// ToDoTask -> UI shape
-function toUi(task: ToDoTask): UiTask {
-  const due = task.getDueDate();
-  const meta = taskMeta.get(task.getTaskId());
-  return {
-    id: Number(task.getTaskId()),
-    title: task.getTitle(),
-    time: meta?.time ?? formatTime(due),
-    date: dayKey(
-      new Date(due.getFullYear(), due.getMonth(), due.getDate(), 12)
-    ),
-    done: task.getIsCompleted(),
-    type: meta?.type,
-    location: meta?.location && toPlace(meta.location),
-    calendarEventId: meta?.calendarEventId,
-    rewarded: task.getRewardGranted(),
-    expired: task.getIsExpired(),
-  };
-}
-
-// Brand-new task from the "Add a new task" form
-function createTask(
-  title: string,
-  when: Date,
-  type: TaskType,
-  location?: Place
-): ToDoTask {
-  const task = new ToDoTask(String(Date.now()), title, new Date(when));
-  taskMeta.set(task.getTaskId(), {
-    time: formatTime(when),
-    type,
-    location: location && toLocation(location),
-  });
-  return task;
-}
-
-// Every task on this screen is built by fromUi()/createTask(), so they are all ToDoTasks.
-const tasksOf = (user: User) => user.getTasks() as ToDoTask[];
-
-// ============================ PLACEHOLDERS (API / SERVER) ============================
-
-// PLACEHOLDER (our backend / auth): the signed-in user's pet. Replace with real
-// data from AppContext or the server, and adjust the arguments if your Pet differs.
-const userPet = new PetModel("pet-1", "Tasqi");
-
-// PLACEHOLDER (device GPS): the user's current position, used by User.checkInToMeeting().
-// Replace with a real reading (e.g. expo-location) before checking in anywhere.
-const userLocation = new Location(0, 0);
-
-// A fresh User for each withUser() call. They all share the same Pet, so
-// rewards from completing tasks build up on it instead of being thrown away.
-function makeUser(): User {
-  return new User("user-1", "tasqi-user", "", userPet, userLocation);
-}
 
 // PLACEHOLDER (Google Places API): replace with Places Autocomplete + Place Details to get lat/lng.
 async function searchPlaces(query: string): Promise<Place[]> {
@@ -272,8 +124,6 @@ const formatDate = (d: Date) =>
     day: "numeric",
     year: "numeric",
   });
-const formatTime = (d: Date) =>
-  d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const formatClock = (d: Date) => {
@@ -329,7 +179,7 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
 
 export default function TasksScreen() {
   const insets = useSafeAreaInsets();
-  const { tasks: contextTasks, setTasks } = useApp();
+  const { tasks: contextTasks, setTasks, pet, setPet } = useApp();
   // Treat context tasks as UiTask so the new optional `type` / `location` fields type-check
   // without editing ../../types. (Adding them to Task in ../../types is the cleaner long-term fix.)
   const tasks = contextTasks as UiTask[];
@@ -431,15 +281,11 @@ export default function TasksScreen() {
   const closeAdd = () => setAddOpen(false);
 
   // Build a User from the current tasks, let User.ts do the work, then save the result back to state
+  // (see runWithUser in models/taskBridge.ts)
   const withUser = (change: (user: User) => void) => {
-    const user = makeUser();
-    // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
-    tasks.map(fromUi).forEach((t) => user.addTask(t));
-    // Missed deadlines cost the pet health. Each task expires at most once
-    // because the `expired` flag is saved back into UI state below.
-    user.checkExpirations();
-    change(user);
-    setTasks(tasksOf(user).map(toUi));
+    const next = runWithUser(tasks, pet, change);
+    setTasks(next.tasks);
+    setPet(next.pet);
   };
 
   const openAdd = () => {
