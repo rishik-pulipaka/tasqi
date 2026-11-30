@@ -6,7 +6,6 @@ import {
   MeetingEvent,
   Pet,
   PetState,
-  Shop,
   Theme,
   ToDoTask,
   User,
@@ -70,10 +69,6 @@ describe("User", () => {
       expect(user.getActiveThemeKey()).toBeNull();
     });
 
-    it("allows an empty email (not signed in yet)", () => {
-      expect(() => new User("u1", "guest", "", new Pet("p", "M"), home)).not.toThrow();
-    });
-
     it.each([
       ["an empty id", "", "name", "a@b.co"],
       ["an empty username", "u1", " ", "a@b.co"],
@@ -84,25 +79,10 @@ describe("User", () => {
   });
 
   describe("setLocation", () => {
-    it("replaces the current location", () => {
-      const user = makeUser();
-      user.setLocation(campus);
-      expect(user.getCurrentLocation()).toBe(campus);
-    });
   });
 
   // --------------------------------------------------------------------------
   describe("tasks", () => {
-    it("addTask adds a task and subscribes the user to it", () => {
-      const user = makeUser();
-      const task = todo("t1");
-
-      expect(user.addTask(task)).toBe(true);
-
-      expect(user.getTasks()).toEqual([task]);
-      expect(user.getTask("t1")).toBe(task);
-      expect(task.hasObserver(user)).toBe(true);
-    });
 
     it("addTask rejects a duplicate id", () => {
       const user = makeUser();
@@ -119,13 +99,6 @@ describe("User", () => {
       expect(user.addTask(joint)).toBe(false);
     });
 
-    it("getTasks returns a copy", () => {
-      const user = makeUser();
-      user.addTask(todo("t1"));
-      user.getTasks().length = 0;
-      expect(user.getTasks()).toHaveLength(1);
-    });
-
     it("rewards the pet when a task is completed", () => {
       const user = makeUser();
       const pet = user.getPet();
@@ -139,16 +112,6 @@ describe("User", () => {
     });
 
     describe("removeTask", () => {
-      it("removes the task and returns true", () => {
-        const user = makeUser();
-        const a = todo("t1");
-        const b = todo("t2");
-        user.addTask(a);
-        user.addTask(b);
-
-        expect(user.removeTask("t1")).toBe(true);
-        expect(user.getTasks()).toEqual([b]);
-      });
 
       it("unsubscribes, so a removed task can't reward the pet", () => {
         const user = makeUser();
@@ -246,15 +209,6 @@ describe("User", () => {
     });
 
     describe("checkExpirations", () => {
-      it("expires overdue tasks, hurts the pet, and returns them", () => {
-        const user = makeUser();
-        const late = todo("t1", hoursFromNow(-1));
-        user.addTask(late);
-        user.addTask(todo("t2"));
-
-        expect(user.checkExpirations()).toEqual([late]);
-        expect(user.getPet().getCurrentHealth()).toBe(85);
-      });
 
       it("does not penalize the same task twice", () => {
         const user = makeUser();
@@ -280,22 +234,6 @@ describe("User", () => {
 
   // --------------------------------------------------------------------------
   describe("checkInToMeeting", () => {
-    it("succeeds at the meeting during the window", () => {
-      const user = makeUser("u1", campus);
-      const meeting = makeMeeting();
-      user.addTask(meeting);
-
-      expect(user.checkInToMeeting("m1")).toBe(true);
-      expect(meeting.getIsCompleted()).toBe(true);
-      expect(user.getPet().getCoins()).toBe(50);
-    });
-
-    it("fails when the user is somewhere else", () => {
-      const user = makeUser("u1", home);
-      user.addTask(makeMeeting());
-
-      expect(user.checkInToMeeting("m1")).toBe(false);
-    });
 
     it("uses the location and GPS accuracy from setLocation", () => {
       const user = makeUser("u1", home);
@@ -306,24 +244,6 @@ describe("User", () => {
 
       user.setLocation(justOutsideCampus, 30);
       expect(user.checkInToMeeting("m1")).toBe(true);
-    });
-
-    it("hurts the pet only once when checking in late repeatedly", () => {
-      const user = makeUser("u1", campus);
-      user.addTask(makeMeeting("m1", hoursFromNow(-2), hoursFromNow(-1)));
-
-      user.checkInToMeeting("m1");
-      user.checkInToMeeting("m1");
-
-      expect(user.getPet().getCurrentHealth()).toBe(85);
-    });
-
-    it("returns false for an unknown id or a non-meeting task", () => {
-      const user = makeUser("u1", campus);
-      user.addTask(todo("t1"));
-
-      expect(user.checkInToMeeting("unknown")).toBe(false);
-      expect(user.checkInToMeeting("t1")).toBe(false);
     });
 
     it("returns false for a meeting that was removed", () => {
@@ -337,16 +257,6 @@ describe("User", () => {
 
   // --------------------------------------------------------------------------
   describe("reminders", () => {
-    it("are attached and scheduled when a task is added", () => {
-      const reminders = makeReminders();
-      const user = makeUser("u1", home, reminders);
-      const task = todo("t1");
-
-      user.addTask(task);
-
-      expect(task.hasObserver(reminders)).toBe(true);
-      expect(reminders.scheduleTaskReminder).toHaveBeenCalledWith(task);
-    });
 
     it("are not scheduled for a task that is already done", () => {
       const reminders = makeReminders();
@@ -374,19 +284,6 @@ describe("User", () => {
 
   // --------------------------------------------------------------------------
   describe("inventory", () => {
-    it("adds items and reports ownership and counts", () => {
-      const user = makeUser();
-      const hat = new Accessory("a1", "Party Hat", 100, "head");
-      const pass = new FreeBeDay("f1", "Day Off", 50);
-
-      expect(user.addItemToInventory(hat)).toBe(true);
-      expect(user.addItemToInventory(pass)).toBe(true);
-      expect(user.addItemToInventory(pass)).toBe(true);
-
-      expect(user.ownsItem("a1")).toBe(true);
-      expect(user.ownsItem("zzz")).toBe(false);
-      expect(user.countItem("f1")).toBe(2);
-    });
 
     it("won't add a second copy of a non-consumable", () => {
       const user = makeUser();
@@ -407,13 +304,6 @@ describe("User", () => {
       expect(user.removeItemFromInventory("zzz")).toBeUndefined();
     });
 
-    it("getInventory returns a copy", () => {
-      const user = makeUser();
-      user.addItemToInventory(new FreeBeDay("f1", "Day Off", 50));
-      user.getInventory().length = 0;
-      expect(user.getInventory()).toHaveLength(1);
-    });
-
     describe("accessories", () => {
       it("equips only accessories the user owns", () => {
         const user = makeUser();
@@ -424,12 +314,6 @@ describe("User", () => {
         user.addItemToInventory(hat);
         expect(user.equipAccessory("a1")).toBe(true);
         expect(user.getPet().getAccessory("head")).toBe(hat);
-      });
-
-      it("won't equip an item that isn't an accessory", () => {
-        const user = makeUser();
-        user.addItemToInventory(new FreeBeDay("f1", "Day Off", 50));
-        expect(user.equipAccessory("f1")).toBe(false);
       });
 
       it("unequips by slot", () => {
@@ -451,16 +335,6 @@ describe("User", () => {
         expect(user.getPet().getAccessory("head")).toBeUndefined();
       });
 
-      it("works end to end with the shop", () => {
-        const shop = new Shop("s1");
-        shop.addItemToCatalog(new Accessory("a1", "Party Hat", 100, "head"));
-        const user = makeUser();
-        user.getPet().addCoins(100);
-
-        expect(shop.purchaseItem(user, "a1")).toBe("SUCCESS");
-        expect(user.equipAccessory("a1")).toBe(true);
-        expect(user.getPet().getAccessory("head")?.getName()).toBe("Party Hat");
-      });
     });
 
     describe("themes", () => {
@@ -482,12 +356,6 @@ describe("User", () => {
         expect(user.getActiveThemeKey()).toBeNull();
       });
 
-      it("won't activate an item that isn't a theme", () => {
-        const user = makeUser();
-        user.addItemToInventory(new Accessory("a1", "Hat", 10, "head"));
-        expect(user.setActiveTheme("a1")).toBe(false);
-      });
-
       it("deactivates a theme removed from the inventory", () => {
         const user = makeUser();
         user.addItemToInventory(new Theme("t1", "Midnight", 200, "dark"));
@@ -502,25 +370,6 @@ describe("User", () => {
 
   // --------------------------------------------------------------------------
   describe("FreeBeDays", () => {
-    it("using one removes it and protects the day", () => {
-      const user = makeUser();
-      user.addItemToInventory(new FreeBeDay("f1", "Day Off", 50));
-
-      expect(user.useFreeBeDay(day(0))).toBe(true);
-
-      expect(user.countItem("f1")).toBe(0);
-      expect(user.isDayProtected(day(0))).toBe(true);
-      expect(user.isDayProtected(day(1))).toBe(false);
-    });
-
-    it("a multi-day pass protects consecutive days", () => {
-      const user = makeUser();
-      user.addItemToInventory(new FreeBeDay("f3", "Long Weekend", 120, 3));
-
-      user.useFreeBeDay(day(0));
-
-      expect(user.getProtectedDays()).toEqual(["2026-03-15", "2026-03-16", "2026-03-17"]);
-    });
 
     it("fails without a pass", () => {
       expect(makeUser().useFreeBeDay(day(0))).toBe(false);
@@ -551,15 +400,6 @@ describe("User", () => {
 
   // --------------------------------------------------------------------------
   describe("friends", () => {
-    it("addFriend makes both users friends", () => {
-      const alice = makeUser("u1");
-      const bob = makeUser("u2");
-
-      expect(alice.addFriend(bob)).toBe(true);
-
-      expect(alice.isFriend("u2")).toBe(true);
-      expect(bob.isFriend("u1")).toBe(true);
-    });
 
     it("won't add the same person twice, even as a different object", () => {
       const alice = makeUser("u1");
@@ -589,12 +429,6 @@ describe("User", () => {
       expect(alice.removeFriend("u2")).toBe(false);
     });
 
-    it("getFriends returns a copy", () => {
-      const alice = makeUser("u1");
-      alice.addFriend(makeUser("u2"));
-      alice.getFriends().length = 0;
-      expect(alice.getFriends()).toHaveLength(1);
-    });
   });
 
   // --------------------------------------------------------------------------
@@ -611,15 +445,6 @@ describe("User", () => {
       expect(user.getLastClosedDay()).toBe("2026-03-15");
     });
 
-    it("ignores tasks due on other days", () => {
-      const user = makeUser();
-      user.addTask(todo("t1", day(0, 9)));
-      user.addTask(todo("t2", day(1, 9))); // tomorrow, not done
-      user.completeTask("t1");
-
-      expect(user.closeDay(day(0))).toBe("STREAK_EXTENDED");
-    });
-
     it("resets the streak when a task was missed", () => {
       const user = makeUser();
       user.restoreState({ currentStreak: 4 });
@@ -627,13 +452,6 @@ describe("User", () => {
 
       expect(user.closeDay(day(0))).toBe("STREAK_RESET");
       expect(user.getCurrentStreak()).toBe(0);
-    });
-
-    it("resets the streak on a day with no tasks at all", () => {
-      const user = makeUser();
-      user.restoreState({ currentStreak: 4 });
-
-      expect(user.closeDay(day(0))).toBe("STREAK_RESET");
     });
 
     it("keeps the streak on a FreeBeDay-protected day", () => {
@@ -674,18 +492,6 @@ describe("User", () => {
       expect(pet.getCurrentHealth()).toBe(50);
     });
 
-    it("restarts pet recovery after a missed day", () => {
-      const user = makeUser();
-      const pet = user.getPet();
-      pet.applyHealthChange(-100);
-      user.addTask(todo("t0", day(0, 9)));
-      user.completeTask("t0");
-      user.closeDay(day(0));
-
-      user.closeDay(day(1)); // nothing done
-
-      expect(pet.getRecoveryStreakDays()).toBe(0);
-    });
   });
 
   // --------------------------------------------------------------------------

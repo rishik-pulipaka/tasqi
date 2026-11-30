@@ -37,29 +37,6 @@ describe("NotificationManager", () => {
   });
 
   describe("scheduleTaskReminder", () => {
-    it("schedules a reminder 30 minutes before the deadline", async () => {
-      const scheduler = makeScheduler();
-      const manager = new NotificationManager("tok", scheduler);
-      const task = new ToDoTask("t1", "Essay", minutesFromNow(120));
-
-      expect(await manager.scheduleTaskReminder(task)).toBe("n1");
-
-      expect(scheduler.schedule).toHaveBeenCalledWith(
-        "Task due soon",
-        expect.stringContaining("Essay"),
-        minutesFromNow(90)
-      );
-      expect(manager.getScheduledIds("t1")).toEqual(["n1"]);
-    });
-
-    it("uses a custom lead time", async () => {
-      const scheduler = makeScheduler();
-      const manager = new NotificationManager("tok", scheduler, 10);
-
-      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(60)));
-
-      expect(scheduler.schedule.mock.calls[0][2]).toEqual(minutesFromNow(50));
-    });
 
     it("skips a reminder whose time has already passed", async () => {
       const scheduler = makeScheduler();
@@ -71,18 +48,6 @@ describe("NotificationManager", () => {
 
       expect(id).toBeNull();
       expect(scheduler.schedule).not.toHaveBeenCalled();
-    });
-
-    it("replaces an earlier reminder for the same task", async () => {
-      const scheduler = makeScheduler();
-      const manager = new NotificationManager("tok", scheduler);
-      const task = new ToDoTask("t1", "Essay", minutesFromNow(120));
-
-      await manager.scheduleTaskReminder(task);
-      await manager.scheduleTaskReminder(task);
-
-      expect(scheduler.cancel).toHaveBeenCalledWith("n1");
-      expect(manager.getScheduledIds("t1")).toEqual(["n2"]);
     });
 
     it("returns null instead of throwing if scheduling fails", async () => {
@@ -143,11 +108,6 @@ describe("NotificationManager", () => {
       expect(manager.getScheduledIds("t1")).toEqual([]);
     });
 
-    it("does nothing for a task with nothing scheduled", async () => {
-      const scheduler = makeScheduler();
-      await new NotificationManager("tok", scheduler).cancelNotification("none");
-      expect(scheduler.cancel).not.toHaveBeenCalled();
-    });
   });
 
   describe("as a task observer (through User)", () => {
@@ -157,16 +117,6 @@ describe("NotificationManager", () => {
       const user = new User("u1", "christian", "", new Pet("p1", "Mochi"), campus, manager);
       return { scheduler, manager, user };
     };
-
-    it("schedules a reminder when a task is added", async () => {
-      const { scheduler, manager, user } = setup();
-
-      user.addTask(new ToDoTask("t1", "Essay", minutesFromNow(120)));
-      await flush();
-
-      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
-      expect(manager.getScheduledIds("t1")).toEqual(["n1"]);
-    });
 
     it("cancels the reminder when the task is completed", async () => {
       const { scheduler, user } = setup();

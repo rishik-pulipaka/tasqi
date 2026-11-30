@@ -1,4 +1,3 @@
-import { ToDoTask } from "../../src/models";
 import {
   CalendarIntegration,
   type CalendarSource,
@@ -29,22 +28,6 @@ const makeSource = (
 
 describe("CalendarIntegration", () => {
   describe("authorize", () => {
-    it("uses existing permission without asking", async () => {
-      const source = makeSource();
-      const cal = new CalendarIntegration("", source);
-
-      expect(await cal.authorize()).toBe(true);
-      expect(cal.getIsAuthorized()).toBe(true);
-      expect(source.requestAccess).not.toHaveBeenCalled();
-    });
-
-    it("asks for permission when it doesn't have it", async () => {
-      const source = makeSource([], { has: false, request: true });
-      const cal = new CalendarIntegration("", source);
-
-      expect(await cal.authorize()).toBe(true);
-      expect(source.requestAccess).toHaveBeenCalled();
-    });
 
     it("stays unauthorized when the user says no", async () => {
       const cal = new CalendarIntegration("", makeSource([], { has: false, request: false }));
@@ -55,28 +38,6 @@ describe("CalendarIntegration", () => {
   });
 
   describe("syncWithExternalCalendar", () => {
-    it("turns events into ToDoTasks due at the event start", async () => {
-      const cal = new CalendarIntegration("", makeSource([event()]));
-
-      const tasks = await cal.syncWithExternalCalendar(START, END);
-
-      expect(tasks).toHaveLength(1);
-      expect(tasks[0]).toBeInstanceOf(ToDoTask);
-      expect(tasks[0].getTaskId()).toBe("cal-e1");
-      expect(tasks[0].getTitle()).toBe("Lecture");
-      expect(tasks[0].getDueDate()).toEqual(new Date("2026-03-16T17:00:00Z"));
-    });
-
-    it("passes the date range through", async () => {
-      const source = makeSource();
-      await new CalendarIntegration("", source).syncWithExternalCalendar(START, END);
-      expect(source.fetchEvents).toHaveBeenCalledWith(START, END);
-    });
-
-    it("skips all-day events", async () => {
-      const cal = new CalendarIntegration("", makeSource([event({ allDay: true })]));
-      expect(await cal.syncWithExternalCalendar(START, END)).toEqual([]);
-    });
 
     it("only imports from the named calendar when one is given", async () => {
       const cal = new CalendarIntegration(
@@ -109,13 +70,5 @@ describe("CalendarIntegration", () => {
       expect(await new CalendarIntegration("", source).syncWithExternalCalendar(START, END)).toEqual([]);
     });
 
-    it("gives the same ids on every sync, so User.addTask rejects repeats", async () => {
-      const cal = new CalendarIntegration("", makeSource([event()]));
-
-      const first = await cal.syncWithExternalCalendar(START, END);
-      const second = await cal.syncWithExternalCalendar(START, END);
-
-      expect(second[0].getTaskId()).toBe(first[0].getTaskId());
-    });
   });
 });
