@@ -9,13 +9,24 @@ import {
   type SetStateAction,
 } from "react"
 import { AppState as RNAppState } from "react-native"
+import AsyncStorage from "@react-native-async-storage/async-storage"
 import { initialTasks } from "../data/initialTasks"
-import { Pet, type PetData, type UserData } from "../models"
+import { initialSocialState } from "../data/socialSeed"
+import { Pet, type PetData, type SocialState, type UserData } from "../models"
 import { closeFinishedDays, runWithUser, type UiTask } from "../models/taskBridge"
 import type { Task } from "../types"
 
 // How often to look for missed deadlines while the app is open
 const EXPIRY_CHECK_MS = 60 * 1000
+
+// Where the app's data is saved on the phone, so it survives the app closing.
+const STORAGE_KEYS = {
+  tasks: "tasqi.tasks",
+  pet: "tasqi.pet",
+  user: "tasqi.user",
+  social: "tasqi.social",
+  username: "tasqi.username",
+}
 
 type AppState = {
   tasks: Task[]
@@ -26,6 +37,11 @@ type AppState = {
   username: string | null
   login: (name: string) => void
   logout: () => void
+  // Friends and the people directory for the Social tab.
+  social: SocialState
+  setSocial: Dispatch<SetStateAction<SocialState>>
+  // Current day streak, settled by closeFinishedDays in the expiry check.
+  streak: number
 }
 
 const AppContext = createContext<AppState | null>(null)
@@ -42,6 +58,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
     activeThemeKey: null,
   })
   const [username, setUsername] = useState<string | null>(null)
+  const [social, setSocial] = useState<SocialState>(initialSocialState)
+  // False until the saved data has been read back from the phone.
+  const [loaded, setLoaded] = useState(false)
+  // Same flag as a ref, so the expiry timer below can see it too.
+  const loadedRef = useRef(false)
+
+  // Reads the saved data once when the app starts. Anything that was never
+  // saved (first run) keeps the starter data from the useState calls above.
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const savedTasks = await AsyncStorage.getItem(STORAGE_KEYS.tasks)
+        if (savedTasks) setTasks(JSON.parse(savedTasks))
+        const savedPet = await AsyncStorage.getItem(STORAGE_KEYS.pet)
+        if (savedPet) setPet(JSON.parse(savedPet))
+        const savedUser = await AsyncStorage.getItem(STORAGE_KEYS.user)
+        if (savedUser) setUserData(JSON.parse(savedUser))
+        const savedSocial = await AsyncStorage.getItem(STORAGE_KEYS.social)
+        if (savedSocial) setSocial(JSON.parse(savedSocial))
+        const savedName = await AsyncStorage.getItem(STORAGE_KEYS.username)
+        if (savedName) setUsername(savedName)
+      } catch {
+        // A broken save should never stop the app from opening.
+      }
+      loadedRef.current = true
+      setLoaded(true)
+    }
+    load()
+  }, [])
+
+  // Saves everything whenever any of it changes. Skipped until the load
+  // above has finished, so the starter data never overwrites a real save.
+  useEffect(() => {
+    if (!loaded) return
+    AsyncStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks)).catch(() => {})
+    AsyncStorage.setItem(STORAGE_KEYS.pet, JSON.stringify(pet)).catch(() => {})
+    AsyncStorage.setItem(STORAGE_KEYS.user, JSON.stringify(userData)).catch(() => {})
+    AsyncStorage.setItem(STORAGE_KEYS.social, JSON.stringify(social)).catch(() => {})
+    if (username) AsyncStorage.setItem(STORAGE_KEYS.username, username).catch(() => {})
+  }, [loaded, tasks, pet, userData, social, username])
 
   // Latest state for the timer below, so the interval is set up once instead
   // of restarting every time a task or the pet changes.
@@ -57,6 +113,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Timers pause in the background, so also check when the app comes back.
   useEffect(() => {
     const checkExpirations = () => {
+      // Wait until the saved data is back, so the starter tasks are
+      // never the ones getting checked.
+      if (!loadedRef.current) return
       const current = latest.current.tasks as UiTask[]
       const next = runWithUser(current, latest.current.pet, closeFinishedDays, latest.current.userData)
       const wasExpired = new Set(current.filter((t) => t.expired).map((t) => t.id))
@@ -81,6 +140,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Nothing renders until the saved data is back, so no screen ever
+  // flashes the starter data over the user's real data.
+  if (!loaded) return null
+
   return (
     <AppContext.Provider
       value={{
@@ -91,6 +154,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         username,
         login: setUsername,
         logout: () => setUsername(null),
+        social,
+        setSocial,
+        streak: userData.currentStreak,
       }}
     >
       {children}
