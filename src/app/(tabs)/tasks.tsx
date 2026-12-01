@@ -13,20 +13,11 @@ import { useFocusEffect, useRouter } from "expo-router";
  *      wherever Task.ts and User.ts actually live.
  *    - Check that "../../models" exports Location and Pet.
  *
- * 2. userPet (PLACEHOLDER: our backend / auth)
- *    - Hard-coded `new PetModel("pet-1", "Tasqi")`. Replace with the signed-in
- *      user's real pet (AppContext or server), and fix the constructor
- *      arguments if your Pet.ts differs.
- *    - Pet earns coins/health from completed tasks, but components/Pet (the
- *      pet drawn on screen) is not connected to it yet.
- *
- * 3. makeUser() (PLACEHOLDER: our backend / auth)
- *    - User id, username and email are dummy values ("user-1", "tasqi-user", "").
- *      Replace with the real signed-in user.
- *
- * 4. userLocation (PLACEHOLDER: device GPS)
- *    - Hard-coded `new Location(0, 0)`. Replace with a real position
- *      (e.g. expo-location) before using User.checkInToMeeting().
+ * 2-4. Pet, makeUser(), userLocation (PLACEHOLDERS: backend / auth / GPS)
+ *    - Moved to ../../models/taskBridge.ts along with fromUi/toUi, so
+ *      AppContext can run the same task logic. Pet data lives in AppContext
+ *      (`pet` / `setPet`); makeUser() rebuilds a Pet from it.
+ *    - components/Pet (the pet drawn on screen) is not connected yet.
  *
  * 5. searchPlaces() (PLACEHOLDER: Google Places API)
  *    - Currently returns the typed query with lat/lng of 0,0. Replace with
@@ -45,10 +36,8 @@ import { useFocusEffect, useRouter } from "expo-router";
  *      is running. Load it from the server instead.
  *
  * 9. KNOWN GAPS (not placeholders, but worth fixing)
- *    - tasksOf(user) reads User's private `tasks` field with bracket access.
- *      Replace it with a getter if you add one to User.ts.
- *    - Un-checking then re-checking a task rewards the pet twice. Add a guard
- *      in toggleCompletion() or Task.markAsCompleted().
+ *    - Expirations are only checked when withUser() runs (on add/toggle/delete).
+ *      Also call user.checkExpirations() when the screen gains focus.
  *    - `contextTasks as UiTask[]` in TasksScreen is a type workaround. Add
  *      `type` and `location` to Task in ../../types to remove it.
  * ============================================================================
@@ -79,6 +68,14 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedProps,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
 import Button from "../../components/Button";
@@ -87,11 +84,31 @@ import Screen from "../../components/Screen";
 import Text from "../../components/Text";
 import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
-import { Location, Pet as PetModel } from "../../models";
-import { ToDoTask } from "../../models/Task";
-import { User } from "../../models/User";
+
 import { colors, fonts, shadow, type } from "../../theme";
 import type { Period } from "../../types";
+import type { ToDoTask } from "../../models/Task";
+import type { User } from "../../models/User";
+import {
+  createTask,
+  formatTime,
+  runWithUser,
+  TASK_TYPES,
+  taskMeta,
+  type Place,
+  type TaskType,
+  type UiTask,
+} from "../../models/taskBridge";
+import { parseDayKey, scopeKeys } from "../../utils/dates";
+
+import {
+  createCalendarEvent,
+  deleteCalendarEvent,
+  fetchCalendarEvents,
+  hasCalendarAccess,
+  requestCalendarAccess,
+  type CalendarEventItem,
+} from "../../utils/calendar";
 import {
   createCalendarEvent,
   deleteCalendarEvent,
@@ -101,68 +118,24 @@ import {
   type CalendarEventItem,
 } from "../../utils/calendar";
 import { fetchCanvasTasks, mergeCanvasTasks } from "../../utils/canvasSync";
-import { dayKey, parseDayKey, scopeKeys } from "../../utils/dates";
 import {
   takePendingLocation,
   type TaskLocation,
 } from "../../utils/taskLocation";
+import {
+  DURATION,
+  EASE_OUT,
+  listEnter,
+  listExit,
+  listLayout,
+  SOFT_SPRING,
+} from "../../utils/motion";
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-// --- Backend classes (from the class diagram, trimmed to what we need for now) ---
-type TaskType = "meeting" | "class" | "assignment" | "chore" | "other";
-const TASK_TYPES: TaskType[] = [
-  "meeting",
-  "class",
-  "assignment",
-  "chore",
-  "other",
-];
-
-// Plain, serializable shape for UI state and the server (lat/lng come back from
-// Google Maps). Use toLocation() / toPlace() to move to and from the Location class.
-type Place = { name: string; lat: number; lng: number };
-
-type UiTask = {
-  id: number;
-  title: string;
-  time: string;
-  date: string;
-  done: boolean;
-  type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../../types too
-  location?: Place;
-  calendarEventId?: string;
-  canvasId?: number; //should migrate over from the api pull
-  deleted?: boolean;
-};
-
-// ToDoTask (from Task.ts) only knows id, title, due date and done-ness.
-// The extra things this screen shows (time label, type, location, calendar
-// event id) live in this side table keyed by taskId, so they survive the
-// UiTask -> ToDoTask -> UiTask round trip done in withUser().
-type TaskMeta = {
-  time: string;
-  type: TaskType;
-  location?: Location;
-  calendarEventId?: string;
-  canvasId?: UiTask["canvasId"];
-  deleted?: boolean;
-};
-const taskMeta = new Map<string, TaskMeta>();
-
-// Place (UI / Google Maps shape) <-> Location (class from Location.ts).
-// Place has no radius, so Location's default geofence radius is used.
-function toLocation(place: Place): Location {
-  return new Location(place.lat, place.lng, undefined, place.name);
-}
-
-function toPlace(location: Location): Place {
-  return {
-    name: location.getAddressName(),
-    lat: location.getLatitude(),
-    lng: location.getLongitude(),
-  };
-}
 function taskLocationToPlace(loc: TaskLocation): Place {
   return {
     name: loc.name ?? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`,
@@ -171,107 +144,6 @@ function taskLocationToPlace(loc: TaskLocation): Place {
   };
 }
 
-// "9:00 AM" + a day key -> a real Date, so dueDate carries the time of day too
-function dueDateFromUi(date: string, time: string): Date {
-  const d = parseDayKey(date);
-  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(time);
-  if (!m) {
-    d.setHours(12, 0, 0, 0); // unknown time label: fall back to noon
-    return d;
-  }
-  let h = Number(m[1]);
-  const suffix = m[3]?.toUpperCase();
-  if (suffix) h = (h % 12) + (suffix === "PM" ? 12 : 0);
-  d.setHours(h, Number(m[2]), 0, 0);
-  return d;
-}
-
-// UI shape -> ToDoTask
-function fromUi(t: UiTask): ToDoTask {
-  const task = new ToDoTask(
-    String(t.id),
-    t.title,
-    dueDateFromUi(t.date, t.time)
-  );
-  // Rehydrating saved state isn't a completion event, so set the flag directly
-  // instead of markAsCompleted() (which would notify observers).
-  task.isCompleted = t.done;
-  taskMeta.set(task.getTaskId(), {
-    time: t.time,
-    type: t.type ?? "other",
-    location: t.location && toLocation(t.location),
-    calendarEventId: t.calendarEventId,
-    canvasId: t.canvasId,
-    deleted: t.deleted,
-  });
-  return task;
-}
-
-// ToDoTask -> UI shape
-function toUi(task: ToDoTask): UiTask {
-  const due = task.getDueDate();
-  const meta = taskMeta.get(task.getTaskId());
-  return {
-    id: Number(task.getTaskId()),
-    title: task.getTitle(),
-    time: meta?.time ?? formatTime(due),
-    date: dayKey(
-      new Date(due.getFullYear(), due.getMonth(), due.getDate(), 12)
-    ),
-    done: task.getIsCompleted(),
-    type: meta?.type,
-    location: meta?.location && toPlace(meta.location),
-    calendarEventId: meta?.calendarEventId,
-    canvasId: meta?.canvasId,
-    deleted: meta?.deleted,
-  };
-}
-
-// Brand-new task from the "Add a new task" form
-function createTask(
-  title: string,
-  when: Date,
-  type: TaskType,
-  location?: Place
-): ToDoTask {
-  const task = new ToDoTask(String(Date.now()), title, new Date(when));
-  taskMeta.set(task.getTaskId(), {
-    time: formatTime(when),
-    type,
-    location: location && toLocation(location),
-  });
-  return task;
-}
-
-// The checkbox works both ways: completing goes through markAsCompleted()
-// (so observers get notified); un-checking just clears the flag.
-function toggleCompletion(task: ToDoTask) {
-  if (task.getIsCompleted()) task.isCompleted = false;
-  else task.markAsCompleted();
-}
-
-// User.ts keeps `tasks` private and has no getter, so this reads it back with
-// bracket access (TypeScript allows it). Swap for user.getTasks() if you add one.
-const tasksOf = (user: User) => user["tasks"] as ToDoTask[];
-
-const findTask = (user: User, taskId: string) =>
-  tasksOf(user).find((t) => t.getTaskId() === taskId);
-
-// ============================ PLACEHOLDERS (API / SERVER) ============================
-
-// PLACEHOLDER (our backend / auth): the signed-in user's pet. Replace with real
-// data from AppContext or the server, and adjust the arguments if your Pet differs.
-const userPet = new PetModel("pet-1", "Tasqi");
-
-// PLACEHOLDER (device GPS): the user's current position, used by User.checkInToMeeting().
-// Replace with a real reading (e.g. expo-location) before checking in anywhere.
-const userLocation = new Location(0, 0);
-
-// A fresh User for each withUser() call. They all share the same Pet, so
-// rewards from completing tasks build up on it instead of being thrown away.
-function makeUser(): User {
-  return new User("user-1", "tasqi-user", "", userPet, userLocation);
-}
 
 // PLACEHOLDER (Google Places API): replace with Places Autocomplete + Place Details to get lat/lng.
 async function searchPlaces(query: string): Promise<Place[]> {
@@ -302,8 +174,6 @@ const formatDate = (d: Date) =>
     day: "numeric",
     year: "numeric",
   });
-const formatTime = (d: Date) =>
-  d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const formatClock = (d: Date) => {
@@ -320,6 +190,15 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
   const r = (size - stroke) / 2;
   const circumference = 2 * Math.PI * r;
   const fraction = total ? done / total : 0;
+
+  // Fill the ring smoothly instead of jumping when a task is checked
+  const progress = useSharedValue(fraction);
+  useEffect(() => {
+    progress.set(withTiming(fraction, { duration: DURATION.slow, easing: EASE_OUT }));
+  }, [fraction, progress]);
+  const arcProps = useAnimatedProps(() => ({
+    strokeDashoffset: circumference * (1 - progress.get()),
+  }));
 
   return (
     <View
@@ -339,7 +218,8 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
           stroke="#dedbe8"
           strokeWidth={stroke}
         />
-        <Circle
+        <AnimatedCircle
+          animatedProps={arcProps}
           cx={size / 2}
           cy={size / 2}
           fill="none"
@@ -347,7 +227,7 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
           r={r}
           rotation={-90}
           stroke={colors.lavender}
-          strokeDasharray={`${circumference * fraction} ${circumference}`}
+          strokeDasharray={`${circumference} ${circumference}`}
           strokeLinecap="butt"
           strokeWidth={stroke}
         />
@@ -357,9 +237,56 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
   );
 }
 
+// Checkbox with a small "pop" when a task gets completed
+function TaskCheck({
+  done,
+  label,
+  onPress,
+  disabled,
+}: {
+  done: boolean;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  const scale = useSharedValue(1);
+  const popStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+  }));
+
+  const press = () => {
+    if (disabled) return;
+    if (!done) {
+      scale.set(
+        withSequence(
+          withTiming(1.15, { duration: 110 }),
+          withSpring(1, SOFT_SPRING)
+        )
+      );
+    }
+    onPress();
+  };
+
+  return (
+    <AnimatedPressable
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={press}
+      style={[
+        styles.check,
+        done && styles.checkDone,
+        disabled && { opacity: 0.6 },
+        popStyle,
+      ]}
+    >
+      {done && <Check color="#fff" size={15} strokeWidth={3} />}
+    </AnimatedPressable>
+  );
+}
+
 export default function TasksScreen() {
   const insets = useSafeAreaInsets();
-  const { tasks: contextTasks, setTasks } = useApp();
+  const { tasks: contextTasks, setTasks, pet, setPet } = useApp();
   // Treat context tasks as UiTask so the new optional `type` / `location` fields type-check
   // without editing ../../types. (Adding them to Task in ../../types is the cleaner long-term fix.)
   const tasks = contextTasks as UiTask[];
@@ -453,9 +380,7 @@ export default function TasksScreen() {
     () => scopeKeys(selectedDate, period),
     [selectedDate, period]
   );
-  const visibleTasks = tasks.filter(
-    (task) => !task.deleted && keys.includes(task.date)
-  );
+  const visibleTasks = tasks.filter((task) => keys.includes(task.date));
   const doneCount = visibleTasks.filter((task) => task.done).length;
 
   const dateLabel =
@@ -527,12 +452,11 @@ export default function TasksScreen() {
   const closeAdd = () => setAddOpen(false);
 
   // Build a User from the current tasks, let User.ts do the work, then save the result back to state
+  // (see runWithUser in models/taskBridge.ts)
   const withUser = (change: (user: User) => void) => {
-    const user = makeUser();
-    // User.addTask() subscribes the pet to each task (Observer pattern)
-    tasks.map(fromUi).forEach((t) => user.addTask(t));
-    change(user);
-    setTasks(tasksOf(user).map(toUi));
+    const next = runWithUser(tasks, pet, change);
+    setTasks(next.tasks);
+    setPet(next.pet);
   };
 
   const openAdd = () => {
@@ -614,17 +538,16 @@ export default function TasksScreen() {
     closeAdd();
   };
 
-
+// User.toggleTask() pays the reward only the first time a task is completed.
+// Canvas tasks can't be toggled by the user: only Canvas marks them done.
   const toggleTask = (id: number) => {
     const target = tasks.find((t) => t.id === id);
-    if (target?.canvasId != null) return; // only Canvas can complete these
-    withUser((user) => {
-      const task = findTask(user, String(id));
-      if (task) toggleCompletion(task);
-    });
+    if (target?.canvasId != null) return;
+    withUser((user) => user.toggleTask(String(id)));
   };
+
 // The list updates immediately; saved locations are left alone on purpose.
-// Canvas tasks are soft-deleted so the next sync doesn't bring them back.
+// Canvas tasks can't be removed by the user.
 // If the task was mirrored to the device calendar, its event goes too.
   const deleteTask = (id: number) => {
     const target = tasks.find((t) => t.id === id);
@@ -671,7 +594,11 @@ export default function TasksScreen() {
 
       {}
       {periodMenuOpen && (
-        <View style={styles.menu}>
+        <Animated.View
+          entering={listEnter}
+          exiting={listExit}
+          style={styles.menu}
+        >
           {(["day", "week", "month"] as Period[]).map((option) => (
             <Pressable
               key={option}
@@ -695,10 +622,10 @@ export default function TasksScreen() {
               {period === option && <Check color={colors.lavender} size={16} />}
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       )}
 
-      <View style={styles.panel}>
+      <Animated.View layout={listLayout} style={styles.panel}>
         <View style={styles.panelHeading}>
           <View>
             <Text style={type.eyebrow}>
@@ -716,25 +643,25 @@ export default function TasksScreen() {
     visibleTasks.map((task) => {
       const fromCanvas = task.canvasId != null;
       return (
-        <View key={task.id} style={styles.row}>
-          <Pressable
-            accessibilityLabel={
+        <Animated.View
+          entering={listEnter}
+          exiting={listExit}
+          key={task.id}
+          layout={listLayout}
+          style={styles.row}
+        >
+          <TaskCheck
+            disabled={fromCanvas}
+            done={task.done}
+            label={
               fromCanvas
                 ? `${task.title} is completed by Canvas`
                 : task.done
                 ? `Mark ${task.title} incomplete`
                 : `Complete ${task.title}`
             }
-            disabled={fromCanvas}
             onPress={() => toggleTask(task.id)}
-            style={[
-              styles.check,
-              task.done && styles.checkDone,
-              fromCanvas && { opacity: 0.6 },
-            ]}
-          >
-            {task.done && <Check color="#fff" size={15} strokeWidth={3} />}
-          </Pressable>
+          />
           <View style={{ flex: 1, gap: 3 }}>
             <Text style={[styles.rowTitle, task.done && styles.rowTitleDone]}>
               {task.title}
@@ -763,30 +690,32 @@ export default function TasksScreen() {
             )}
           </View>
           {deleteMode && !fromCanvas && (
-            <Pressable
+            <AnimatedPressable
               accessibilityLabel={`Delete ${task.title}`}
+              entering={listEnter}
+              exiting={listExit}
               onPress={() => deleteTask(task.id)}
               style={styles.deleteBtn}
             >
               <Trash2 color={colors.coralDark} size={17} />
-            </Pressable>
+            </AnimatedPressable>
           )}
-        </View>
+        </Animated.View>
       );
     })
           ) : (
-            <View style={styles.empty}>
+            <Animated.View entering={listEnter} style={styles.empty}>
               <Pet small />
               <Text style={styles.emptyTitle}>No tasks here yet</Text>
               <Text style={styles.emptyText}>
                 Add one and give Tasqi something to cheer for.
               </Text>
-            </View>
+            </Animated.View>
           )}
         </View>
-      </View>
+      </Animated.View>
 
-      <View style={[styles.panel, { marginTop: 13 }]}>
+      <Animated.View layout={listLayout} style={[styles.panel, { marginTop: 13 }]}>
         <View style={styles.panelHeading}>
           <View>
             <Text style={type.eyebrow}>From your device</Text>
@@ -836,9 +765,9 @@ export default function TasksScreen() {
             No calendar events in this view.
           </Text>
         )}
-      </View>
+      </Animated.View>
 
-      <View style={styles.actions}>
+      <Animated.View layout={listLayout} style={styles.actions}>
         <Button
           icon={(c) => <CirclePlus color={c} size={19} />}
           label="Add task"
@@ -853,7 +782,7 @@ export default function TasksScreen() {
           style={{ flex: 1 }}
           variant="secondary"
         />
-      </View>
+      </Animated.View>
 
       <Modal
         animationType="slide"

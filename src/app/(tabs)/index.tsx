@@ -1,18 +1,43 @@
 import { useRouter } from "expo-router"
 import { ChevronRight, Heart, Plus } from "lucide-react-native"
+import { useMemo, useState } from "react"
 import { Pressable, StyleSheet, View } from "react-native"
+import Animated from "react-native-reanimated"
 import Button from "../../components/Button"
+import DevResetPet from "../../components/DevResetPet" // DEV ONLY, remove with the line below
+import DevWardrobe from "../../components/DevWardrobe" // DEV ONLY
 import Pet from "../../components/Pet"
 import Screen from "../../components/Screen"
 import Text from "../../components/Text"
 import TopBar from "../../components/TopBar"
 import { useApp } from "../../context/AppContext"
+import { Pet as PetModel, PetState } from "../../models"
 import { colors, fonts, type } from "../../theme"
 import { dayKey } from "../../utils/dates"
+import { listEnter, listExit, listLayout } from "../../utils/motion"
+
+const MOOD: Record<PetState, { status: string; headline: string }> = {
+  [PetState.HYPED]: { status: "Feeling hyped", headline: "Tasqi is thriving" },
+  [PetState.REGULAR]: { status: "Feeling okay", headline: "Tasqi is doing fine" },
+  [PetState.SAD]: { status: "Feeling down", headline: "Tasqi needs you" },
+  [PetState.DYING]: { status: "Running on empty", headline: "Tasqi is fading" },
+  [PetState.DEAD_PASSED_OUT]: { status: "Passed out", headline: "Tasqi passed out" },
+}
 
 export default function HomeScreen() {
   const router = useRouter()
-  const { tasks, username } = useApp()
+  const { tasks, username, pet } = useApp()
+  // DEV ONLY: accessories picked in the dev wardrobe, for previewing visuals.
+  // SHOP: replace with the ids of the pet's equipped accessories.
+  const [devOutfit, setDevOutfit] = useState<string[]>([])
+
+  // Let the Pet model decide state + percentage so thresholds live in one place (models/Pet.ts)
+  const { state, percent } = useMemo(() => {
+    const model = new PetModel("pet-1", "Tasqi")
+    model.restoreState(pet)
+    return { state: model.getState(), percent: model.getHealthPercentage() }
+  }, [pet])
+  const mood = MOOD[state]
 
   const today = new Date()
   const upcoming = tasks.filter((task) => task.date === dayKey(today) && !task.done).slice(0, 2)
@@ -26,20 +51,22 @@ export default function HomeScreen() {
 
       <View style={styles.petCard}>
         <View style={styles.status}>
-          <Text style={styles.statusText}>Feeling focused</Text>
+          <Text style={styles.statusText}>{mood.status}</Text>
           <View style={styles.health}>
             <Heart color={colors.coralDark} fill={colors.coralDark} size={15} />
-            <Text style={styles.healthText}>92%</Text>
+            <Text style={styles.healthText}>{percent}%</Text>
           </View>
         </View>
         <View style={styles.stage}>
           <View style={styles.halo} />
-          <Pet />
+          <Pet accessories={devOutfit} state={state} />
         </View>
+        <DevResetPet />
+        <DevWardrobe onChange={setDevOutfit} value={devOutfit} />
         <View style={styles.footer}>
           <View>
             <Text style={type.eyebrow}>Your companion</Text>
-            <Text style={type.h2}>Tasqi is thriving</Text>
+            <Text style={type.h2}>{mood.headline}</Text>
           </View>
           <View style={styles.streak}>
             <Text style={styles.streakText}>4 day streak</Text>
@@ -61,28 +88,32 @@ export default function HomeScreen() {
         <View style={{ gap: 8 }}>
           {upcoming.length ? (
             upcoming.map((task, index) => (
-              <Pressable key={task.id} onPress={() => router.navigate("/tasks")} style={styles.upcoming}>
-                <View style={[styles.dot, index === 1 && { backgroundColor: colors.yellow }]} />
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={styles.upcomingTitle}>{task.title}</Text>
-                  <Text style={styles.upcomingTime}>{task.time}</Text>
-                </View>
-                <ChevronRight color={colors.ink} size={18} />
-              </Pressable>
+              <Animated.View entering={listEnter} exiting={listExit} key={task.id} layout={listLayout}>
+                <Pressable onPress={() => router.navigate("/tasks")} style={styles.upcoming}>
+                  <View style={[styles.dot, index === 1 && { backgroundColor: colors.yellow }]} />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={styles.upcomingTitle}>{task.title}</Text>
+                    <Text style={styles.upcomingTime}>{task.time}</Text>
+                  </View>
+                  <ChevronRight color={colors.ink} size={18} />
+                </Pressable>
+              </Animated.View>
             ))
           ) : (
-            <View style={styles.empty}>
+            <Animated.View entering={listEnter} style={styles.empty}>
               <Text style={styles.emptyText}>All done for today. Tasqi is proud of you.</Text>
-            </View>
+            </Animated.View>
           )}
         </View>
 
-        <Button
-          icon={(c) => <Plus color={c} size={19} />}
-          label="Add a task"
-          onPress={() => router.navigate("/tasks")}
-          style={{ marginTop: 12 }}
-        />
+        <Animated.View layout={listLayout}>
+          <Button
+            icon={(c) => <Plus color={c} size={19} />}
+            label="Add a task"
+            onPress={() => router.navigate("/tasks")}
+            style={{ marginTop: 12 }}
+          />
+        </Animated.View>
       </View>
     </Screen>
   )

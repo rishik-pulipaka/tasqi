@@ -1,17 +1,13 @@
-import { Task } from "../models/";
+import type { Task } from "./Task";
 
 // ----------------------------------------------------------------------------
-// 2. OBSERVER PATTERN INTERFACE & PET STATE ENUM
+// 2. OBSERVER PATTERN INTERFACE
 // ----------------------------------------------------------------------------
-export enum PetState {
-  HYPED = "HYPED", // 95 - 100% Health
-  REGULAR = "REGULAR", // 66 - 94% Health
-  SAD = "SAD", // 40 - 65% Health
-  DYING = "DYING", // 1 - 39% Health
-  DEAD_PASSED_OUT = "DEAD_PASSED_OUT", // 0% Health
-}
-
 export interface TaskObserver {
+  /** The task was completed for the first time and earns its reward. */
   onTaskCompleted(task: Task): void;
+  /** The task's deadline passed without it being completed. Fired once. */
   onTaskExpired(task: Task): void;
+  /** The task's deadline was extended, at a cost of `healthCost` pet health. */
+  onTaskExtended?(task: Task, healthCost: number): void;
 }

@@ -10,6 +10,8 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        // Quick cross-fade between tabs instead of a hard cut
+        animation: "fade",
         sceneStyle: { backgroundColor: colors.paper },
         tabBarActiveTintColor: colors.lavender,
         tabBarInactiveTintColor: "#8a8695",
