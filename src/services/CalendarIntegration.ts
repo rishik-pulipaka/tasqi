@@ -6,20 +6,6 @@ import {
   type CalendarEventItem,
 } from "../utils/calendar";
 
-/** The calendar calls this class needs. Swap in a fake for tests. */
-export interface CalendarSource {
-  hasAccess(): Promise<boolean>;
-  requestAccess(): Promise<boolean>;
-  fetchEvents(start: Date, end: Date): Promise<CalendarEventItem[]>;
-}
-
-/** Default source: the device calendar, through utils/calendar.ts. */
-export const deviceCalendarSource: CalendarSource = {
-  hasAccess: hasCalendarAccess,
-  requestAccess: requestCalendarAccess,
-  fetchEvents: fetchCalendarEvents,
-};
-
 /**
  * Pulls events from the device calendar and turns them into ToDoTasks.
  * Task ids are `cal-<eventId>`, so syncing twice gives the same ids and
@@ -40,17 +26,6 @@ export class CalendarIntegration {
     this.source = source;
   }
 
-  public getIsAuthorized(): boolean {
-    return this.isAuthorized;
-  }
-
-  /** Checks for existing permission, asking the user only if needed. */
-  public async authorize(): Promise<boolean> {
-    this.isAuthorized =
-      (await this.source.hasAccess()) || (await this.source.requestAccess());
-    return this.isAuthorized;
-  }
-
   /**
    * Imports events between `start` and `end` as tasks due at each event's
    * start time. All-day events are skipped. Returns [] without permission or
@@ -68,4 +43,37 @@ export class CalendarIntegration {
       return [];
     }
   }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  public getIsAuthorized(): boolean {
+    return this.isAuthorized;
+  }
+
+  /** Checks for existing permission, asking the user only if needed. */
+  public async authorize(): Promise<boolean> {
+    this.isAuthorized =
+      (await this.source.hasAccess()) || (await this.source.requestAccess());
+    return this.isAuthorized;
+  }
 }
+
+// ============================================================================
+// HELPER FUNCTIONS / TYPES (used by the class above)
+// ============================================================================
+
+/** The calendar calls this class needs. Swap in a fake for tests. */
+export interface CalendarSource {
+  hasAccess(): Promise<boolean>;
+  requestAccess(): Promise<boolean>;
+  fetchEvents(start: Date, end: Date): Promise<CalendarEventItem[]>;
+}
+
+/** Default source: the device calendar, through utils/calendar.ts. */
+export const deviceCalendarSource: CalendarSource = {
+  hasAccess: hasCalendarAccess,
+  requestAccess: requestCalendarAccess,
+  fetchEvents: fetchCalendarEvents,
+};

@@ -2,27 +2,6 @@ import * as Notifications from "expo-notifications";
 import { MeetingEvent, type Task } from "../models/Task";
 import type { TaskReminderService } from "../models/User";
 
-/** The two notification calls this class needs. Swap in a fake for tests. */
-export interface NotificationScheduler {
-  /** Schedules at `date`, or right away when `date` is null. Resolves to an id. */
-  schedule(title: string, body: string, date: Date | null): Promise<string>;
-  cancel(notificationId: string): Promise<void>;
-}
-
-/** Default scheduler: local notifications through expo-notifications. */
-export const expoNotificationScheduler: NotificationScheduler = {
-  schedule: (title, body, date) =>
-    Notifications.scheduleNotificationAsync({
-      content: { title, body },
-      trigger: date
-        ? { type: Notifications.SchedulableTriggerInputTypes.DATE, date }
-        : null,
-    }),
-  cancel: (id) => Notifications.cancelScheduledNotificationAsync(id),
-};
-
-const MINUTE_MS = 60 * 1000;
-
 /**
  * Schedules task reminders and reacts to task events. Pass one to the User
  * constructor and it is attached to every task automatically.
@@ -46,15 +25,6 @@ export class NotificationManager implements TaskReminderService {
     this.pushToken = pushToken;
     this.scheduler = scheduler;
     this.reminderMinutesBefore = Math.max(0, reminderMinutesBefore);
-  }
-
-  public getPushToken(): string {
-    return this.pushToken;
-  }
-
-  /** Notification ids currently scheduled for a task. */
-  public getScheduledIds(taskId: string): string[] {
-    return [...(this.scheduled.get(taskId) ?? [])];
   }
 
   /**
@@ -132,6 +102,19 @@ export class NotificationManager implements TaskReminderService {
     );
   }
 
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  public getPushToken(): string {
+    return this.pushToken;
+  }
+
+  /** Notification ids currently scheduled for a task. */
+  public getScheduledIds(taskId: string): string[] {
+    return [...(this.scheduled.get(taskId) ?? [])];
+  }
+
   /** The deadline moved, so move the reminder with it. */
   public onTaskExtended(task: Task): void {
     void this.scheduleTaskReminder(task);
@@ -150,3 +133,28 @@ export class NotificationManager implements TaskReminderService {
     }
   }
 }
+
+// ============================================================================
+// HELPER FUNCTIONS / TYPES (used by the class above)
+// ============================================================================
+
+/** The two notification calls this class needs. Swap in a fake for tests. */
+export interface NotificationScheduler {
+  /** Schedules at `date`, or right away when `date` is null. Resolves to an id. */
+  schedule(title: string, body: string, date: Date | null): Promise<string>;
+  cancel(notificationId: string): Promise<void>;
+}
+
+/** Default scheduler: local notifications through expo-notifications. */
+export const expoNotificationScheduler: NotificationScheduler = {
+  schedule: (title, body, date) =>
+    Notifications.scheduleNotificationAsync({
+      content: { title, body },
+      trigger: date
+        ? { type: Notifications.SchedulableTriggerInputTypes.DATE, date }
+        : null,
+    }),
+  cancel: (id) => Notifications.cancelScheduledNotificationAsync(id),
+};
+
+const MINUTE_MS = 60 * 1000;

@@ -13,20 +13,6 @@ export enum PetState {
   DEAD_PASSED_OUT = "DEAD_PASSED_OUT", // 0% Health
 }
 
-/** Plain, serializable pet data for saving to the server / restoring. */
-export type PetData = {
-  currentHealth: number;
-  coins: number;
-  recoveryStreakDays: number;
-};
-
-/** Health gained when a task is completed. */
-export const TASK_COMPLETION_HEALTH = 10;
-/** Successful days in a row needed to revive a passed-out pet. */
-export const RECOVERY_DAYS_REQUIRED = 3;
-
-const isPositiveInt = (n: number) => Number.isInteger(n) && n > 0;
-
 export class Pet implements TaskObserver {
   private petId: string;
   private name: string;
@@ -53,36 +39,8 @@ export class Pet implements TaskObserver {
     this.checkStateTransition();
   }
 
-  public getPetId(): string {
-    return this.petId;
-  }
-  public getName(): string {
-    return this.name;
-  }
-  public getCurrentHealth(): number {
-    return this.currentHealth;
-  }
-  public getMaxHealth(): number {
-    return this.maxHealth;
-  }
-  /** Health as a whole-number percentage (0-100), for display. */
-  public getHealthPercentage(): number {
-    return Math.round((this.currentHealth / this.maxHealth) * 100);
-  }
-  public getState(): PetState {
-    return this.state;
-  }
-  public isPassedOut(): boolean {
-    return this.state === PetState.DEAD_PASSED_OUT;
-  }
-  public getCoins(): number {
-    return this.coins;
-  }
-  public getRecoveryStreakDays(): number {
-    return this.recoveryStreakDays;
-  }
-
   /**
+   * (Diagram: updateHealth)
    * Changes health by `amount`, clamped to [0, maxHealth].
    * Does nothing while the pet is passed out (use recoverFromPassOut) or if
    * `amount` is not a finite number.
@@ -100,6 +58,7 @@ export class Pet implements TaskObserver {
     return true;
   }
 
+  /** (Diagram: updatePetState) */
   public checkStateTransition(): void {
     const healthPercentage = (this.currentHealth / this.maxHealth) * 100;
 
@@ -116,7 +75,10 @@ export class Pet implements TaskObserver {
     }
   }
 
-  /** @returns false (and changes nothing) unless amount is a positive integer. */
+  /**
+   * (Diagram: incrementCoins)
+   * @returns false (and changes nothing) unless amount is a positive integer.
+   */
   public addCoins(amount: number): boolean {
     if (!isPositiveInt(amount)) return false;
     this.coins += amount;
@@ -149,29 +111,6 @@ export class Pet implements TaskObserver {
     return this.equippedAccessories.delete(slot);
   }
 
-  public getAccessory(slot: string): Accessory | undefined {
-    return this.equippedAccessories.get(slot);
-  }
-
-  /** A copy, keyed by slot. */
-  public getEquippedAccessories(): ReadonlyMap<string, Accessory> {
-    return new Map(this.equippedAccessories);
-  }
-
-  /**
-   * Counts one successful day toward reviving a passed-out pet.
-   * Called by User.closeDay(). Does nothing if the pet is not passed out.
-   */
-  public recordRecoveryDay(): void {
-    if (!this.isPassedOut()) return;
-    this.recoveryStreakDays += 1;
-  }
-
-  /** Called when a day is missed; recovery has to start over. */
-  public resetRecoveryStreak(): void {
-    this.recoveryStreakDays = 0;
-  }
-
   /**
    * Brings a passed-out pet back at 50% health once it has
    * RECOVERY_DAYS_REQUIRED successful days in a row.
@@ -189,6 +128,84 @@ export class Pet implements TaskObserver {
     this.checkStateTransition();
     return true;
   }
+
+  // Observer Callbacks
+  public onTaskCompleted(task: Task): void {
+    this.addCoins(task.calculateRewardCoins());
+    this.applyHealthChange(TASK_COMPLETION_HEALTH);
+  }
+
+  public onTaskExpired(task: Task): void {
+    this.applyHealthChange(-task.getHealthPenalty());
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  // --- Getters --------------------------------------------------------------
+
+  public getPetId(): string {
+    return this.petId;
+  }
+  public getName(): string {
+    return this.name;
+  }
+  public getCurrentHealth(): number {
+    return this.currentHealth;
+  }
+  public getMaxHealth(): number {
+    return this.maxHealth;
+  }
+  /** Health as a whole-number percentage (0-100), for display. */
+  public getHealthPercentage(): number {
+    return Math.round((this.currentHealth / this.maxHealth) * 100);
+  }
+  public getState(): PetState {
+    return this.state;
+  }
+  public isPassedOut(): boolean {
+    return this.state === PetState.DEAD_PASSED_OUT;
+  }
+  public getCoins(): number {
+    return this.coins;
+  }
+  public getRecoveryStreakDays(): number {
+    return this.recoveryStreakDays;
+  }
+
+  public getAccessory(slot: string): Accessory | undefined {
+    return this.equippedAccessories.get(slot);
+  }
+
+  /** A copy, keyed by slot. */
+  public getEquippedAccessories(): ReadonlyMap<string, Accessory> {
+    return new Map(this.equippedAccessories);
+  }
+
+  // --- Recovery streak ------------------------------------------------------
+
+  /**
+   * Counts one successful day toward reviving a passed-out pet.
+   * Called by User.closeDay(). Does nothing if the pet is not passed out.
+   */
+  public recordRecoveryDay(): void {
+    if (!this.isPassedOut()) return;
+    this.recoveryStreakDays += 1;
+  }
+
+  /** Called when a day is missed; recovery has to start over. */
+  public resetRecoveryStreak(): void {
+    this.recoveryStreakDays = 0;
+  }
+
+  // --- Extra observer callback ----------------------------------------------
+
+  public onTaskExtended(_task: Task, healthCost: number): void {
+    this.applyHealthChange(-healthCost);
+  }
+
+  // --- Saving / loading -----------------------------------------------------
 
   /** Plain data for saving. Accessories are saved with the user's inventory. */
   public toData(): PetData {
@@ -226,18 +243,22 @@ export class Pet implements TaskObserver {
     }
     this.checkStateTransition();
   }
-
-  // Observer Callbacks
-  public onTaskCompleted(task: Task): void {
-    this.addCoins(task.calculateRewardCoins());
-    this.applyHealthChange(TASK_COMPLETION_HEALTH);
-  }
-
-  public onTaskExpired(task: Task): void {
-    this.applyHealthChange(-task.getHealthPenalty());
-  }
-
-  public onTaskExtended(_task: Task, healthCost: number): void {
-    this.applyHealthChange(-healthCost);
-  }
 }
+
+// ============================================================================
+// HELPER FUNCTIONS / TYPES (used by the class above)
+// ============================================================================
+
+/** Plain, serializable pet data for saving to the server / restoring. */
+export type PetData = {
+  currentHealth: number;
+  coins: number;
+  recoveryStreakDays: number;
+};
+
+/** Health gained when a task is completed. */
+export const TASK_COMPLETION_HEALTH = 10;
+/** Successful days in a row needed to revive a passed-out pet. */
+export const RECOVERY_DAYS_REQUIRED = 3;
+
+const isPositiveInt = (n: number) => Number.isInteger(n) && n > 0;

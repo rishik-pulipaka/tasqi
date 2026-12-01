@@ -32,19 +32,6 @@ export class Location {
     this.addressName = addressName;
   }
 
-  public getLatitude(): number {
-    return this.latitude;
-  }
-  public getLongitude(): number {
-    return this.longitude;
-  }
-  public getRadiusMeters(): number {
-    return this.radiusMeters;
-  }
-  public getAddressName(): string {
-    return this.addressName;
-  }
-
   /** Great-circle (haversine) distance in meters. */
   public distanceTo(other: Location): number {
     const R = 6371e3; // Earth radius in meters
@@ -75,5 +62,24 @@ export class Location {
     const slack =
       Number.isFinite(accuracyMeters) && accuracyMeters > 0 ? accuracyMeters : 0;
     return this.distanceTo(userLocation) <= this.radiusMeters + slack;
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  // --- Getters --------------------------------------------------------------
+
+  public getLatitude(): number {
+    return this.latitude;
+  }
+  public getLongitude(): number {
+    return this.longitude;
+  }
+  public getRadiusMeters(): number {
+    return this.radiusMeters;
+  }
+  public getAddressName(): string {
+    return this.addressName;
   }
 }

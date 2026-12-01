@@ -9,32 +9,6 @@ import type { TaskObserver } from "./TaskObserver";
 // 6. USER MODEL
 // ----------------------------------------------------------------------------
 
-/**
- * Anything that wants to schedule/cancel reminders for a user's tasks.
- * NotificationManager implements this; tests can pass a fake.
- */
-export interface TaskReminderService extends TaskObserver {
-  scheduleTaskReminder(task: Task): unknown;
-  cancelNotification(taskId: string): unknown;
-}
-
-/** What happened when a day was closed with User.closeDay(). */
-export type DayResult =
-  | "STREAK_EXTENDED"
-  | "PROTECTED"
-  | "STREAK_RESET"
-  | "ALREADY_CLOSED";
-
-/** Plain, serializable user progress for saving / restoring. */
-export type UserData = {
-  currentStreak: number;
-  lastClosedDay: string | null;
-  protectedDays: string[];
-  activeThemeKey: string | null;
-};
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export class User implements TaskObserver {
   private userId: string;
   private username: string;
@@ -89,6 +63,87 @@ export class User implements TaskObserver {
     this.reminders = reminders;
   }
 
+  // --- Tasks ----------------------------------------------------------------
+
+  /**
+   * Adds the task and subscribes this user (and the reminder service, if
+   * any) to it.
+   * @returns false if a task with the same id already exists, or it's a
+   * JointTask this user isn't a participant of.
+   */
+  public addTask(task: Task): boolean {
+    if (this.getTask(task.getTaskId())) return false;
+    if (task instanceof JointTask && !task.isParticipant(this.userId)) {
+      return false;
+    }
+    task.attachObserver(this);
+    this.tasks.push(task);
+    if (this.reminders) {
+      task.attachObserver(this.reminders);
+      if (!task.getIsCompleted() && !task.getIsExpired()) {
+        this.reminders.scheduleTaskReminder(task);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * (Diagram: removeTaskOfId)
+   * Removes the task, unsubscribes from it, and cancels its reminder, so a
+   * removed task can never reward or hurt the pet.
+   * @returns false if no task has that id.
+   */
+  public removeTask(taskId: string): boolean {
+    const index = this.tasks.findIndex((t) => t.getTaskId() === taskId);
+    if (index === -1) return false;
+    const [task] = this.tasks.splice(index, 1);
+    task.detachObserver(this);
+    if (this.reminders) {
+      task.detachObserver(this.reminders);
+      this.reminders.cancelNotification(taskId);
+    }
+    return true;
+  }
+
+  /** (Diagram: getTaskOfId) */
+  public getTask(taskId: string): Task | undefined {
+    return this.tasks.find((t) => t.getTaskId() === taskId);
+  }
+
+  /** Tasks that still need doing: not completed and not expired. */
+  public getPendingTasks(): Task[] {
+    return this.tasks.filter((t) => !t.getIsCompleted() && !t.getIsExpired());
+  }
+
+  // --- Friends --------------------------------------------------------------
+
+  /**
+   * Makes the two users friends with each other. Users are compared by id,
+   * so two User objects for the same person count as the same friend.
+   * @returns false if it's this user or they're already friends.
+   */
+  public addFriend(friend: User): boolean {
+    if (friend.getUserId() === this.userId) return false;
+    if (this.isFriend(friend.getUserId())) return false;
+    this.friends.push(friend);
+    if (!friend.isFriend(this.userId)) friend.friends.push(this);
+    return true;
+  }
+
+  // --- Meetings -------------------------------------------------------------
+
+  public checkInToMeeting(eventId: string, now: Date = new Date()): boolean {
+    const task = this.getTask(eventId);
+    if (task instanceof MeetingEvent) {
+      return task.checkIn(this.currentLocation, now, this.locationAccuracyMeters);
+    }
+    return false;
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
   // --- Profile --------------------------------------------------------------
 
   public getUserId(): string {
@@ -117,59 +172,11 @@ export class User implements TaskObserver {
       Number.isFinite(accuracyMeters) && accuracyMeters > 0 ? accuracyMeters : 0;
   }
 
-  // --- Tasks ----------------------------------------------------------------
+  // --- Task helpers ---------------------------------------------------------
 
   /** A copy of the task list, in the order tasks were added. */
   public getTasks(): Task[] {
     return [...this.tasks];
-  }
-
-  public getTask(taskId: string): Task | undefined {
-    return this.tasks.find((t) => t.getTaskId() === taskId);
-  }
-
-  /** Tasks that still need doing: not completed and not expired. */
-  public getPendingTasks(): Task[] {
-    return this.tasks.filter((t) => !t.getIsCompleted() && !t.getIsExpired());
-  }
-
-  /**
-   * Adds the task and subscribes this user (and the reminder service, if
-   * any) to it.
-   * @returns false if a task with the same id already exists, or it's a
-   * JointTask this user isn't a participant of.
-   */
-  public addTask(task: Task): boolean {
-    if (this.getTask(task.getTaskId())) return false;
-    if (task instanceof JointTask && !task.isParticipant(this.userId)) {
-      return false;
-    }
-    task.attachObserver(this);
-    this.tasks.push(task);
-    if (this.reminders) {
-      task.attachObserver(this.reminders);
-      if (!task.getIsCompleted() && !task.getIsExpired()) {
-        this.reminders.scheduleTaskReminder(task);
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Removes the task, unsubscribes from it, and cancels its reminder, so a
-   * removed task can never reward or hurt the pet.
-   * @returns false if no task has that id.
-   */
-  public removeTask(taskId: string): boolean {
-    const index = this.tasks.findIndex((t) => t.getTaskId() === taskId);
-    if (index === -1) return false;
-    const [task] = this.tasks.splice(index, 1);
-    task.detachObserver(this);
-    if (this.reminders) {
-      task.detachObserver(this.reminders);
-      this.reminders.cancelNotification(taskId);
-    }
-    return true;
   }
 
   /**
@@ -213,14 +220,6 @@ export class User implements TaskObserver {
    */
   public checkExpirations(now: Date = new Date()): Task[] {
     return this.tasks.filter((t) => t.checkExpiration(now));
-  }
-
-  public checkInToMeeting(eventId: string, now: Date = new Date()): boolean {
-    const task = this.getTask(eventId);
-    if (task instanceof MeetingEvent) {
-      return task.checkIn(this.currentLocation, now, this.locationAccuracyMeters);
-    }
-    return false;
   }
 
   // --- TaskObserver: the user forwards task events to the pet ---------------
@@ -353,7 +352,7 @@ export class User implements TaskObserver {
     return [...this.protectedDays].sort();
   }
 
-  // --- Friends --------------------------------------------------------------
+  // --- Friend helpers -------------------------------------------------------
 
   public getFriends(): User[] {
     return [...this.friends];
@@ -361,19 +360,6 @@ export class User implements TaskObserver {
 
   public isFriend(userId: string): boolean {
     return this.friends.some((f) => f.getUserId() === userId);
-  }
-
-  /**
-   * Makes the two users friends with each other. Users are compared by id,
-   * so two User objects for the same person count as the same friend.
-   * @returns false if it's this user or they're already friends.
-   */
-  public addFriend(friend: User): boolean {
-    if (friend.getUserId() === this.userId) return false;
-    if (this.isFriend(friend.getUserId())) return false;
-    this.friends.push(friend);
-    if (!friend.isFriend(this.userId)) friend.friends.push(this);
-    return true;
   }
 
   /** Removes the friendship on both sides. @returns false if not friends. */
@@ -461,3 +447,33 @@ export class User implements TaskObserver {
     }
   }
 }
+
+// ============================================================================
+// HELPER FUNCTIONS / TYPES (used by the class above)
+// ============================================================================
+
+/**
+ * Anything that wants to schedule/cancel reminders for a user's tasks.
+ * NotificationManager implements this; tests can pass a fake.
+ */
+export interface TaskReminderService extends TaskObserver {
+  scheduleTaskReminder(task: Task): unknown;
+  cancelNotification(taskId: string): unknown;
+}
+
+/** What happened when a day was closed with User.closeDay(). */
+export type DayResult =
+  | "STREAK_EXTENDED"
+  | "PROTECTED"
+  | "STREAK_RESET"
+  | "ALREADY_CLOSED";
+
+/** Plain, serializable user progress for saving / restoring. */
+export type UserData = {
+  currentStreak: number;
+  lastClosedDay: string | null;
+  protectedDays: string[];
+  activeThemeKey: string | null;
+};
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

@@ -1,9 +1,11 @@
 import { useRouter } from "expo-router"
 import { ChevronRight, Heart, Plus } from "lucide-react-native"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { Pressable, StyleSheet, View } from "react-native"
+import Animated from "react-native-reanimated"
 import Button from "../../components/Button"
 import DevResetPet from "../../components/DevResetPet" // DEV ONLY, remove with the line below
+import DevWardrobe from "../../components/DevWardrobe" // DEV ONLY
 import Pet from "../../components/Pet"
 import Screen from "../../components/Screen"
 import Text from "../../components/Text"
@@ -12,6 +14,7 @@ import { useApp } from "../../context/AppContext"
 import { Pet as PetModel, PetState } from "../../models"
 import { colors, fonts, type } from "../../theme"
 import { dayKey } from "../../utils/dates"
+import { listEnter, listExit, listLayout } from "../../utils/motion"
 
 const MOOD: Record<PetState, { status: string; headline: string }> = {
   [PetState.HYPED]: { status: "Feeling hyped", headline: "Tasqi is thriving" },
@@ -24,6 +27,9 @@ const MOOD: Record<PetState, { status: string; headline: string }> = {
 export default function HomeScreen() {
   const router = useRouter()
   const { tasks, username, pet } = useApp()
+  // DEV ONLY: accessories picked in the dev wardrobe, for previewing visuals.
+  // SHOP: replace with the ids of the pet's equipped accessories.
+  const [devOutfit, setDevOutfit] = useState<string[]>([])
 
   // Let the Pet model decide state + percentage so thresholds live in one place (models/Pet.ts)
   const { state, percent } = useMemo(() => {
@@ -53,9 +59,10 @@ export default function HomeScreen() {
         </View>
         <View style={styles.stage}>
           <View style={styles.halo} />
-          <Pet state={state} />
+          <Pet accessories={devOutfit} state={state} />
         </View>
         <DevResetPet />
+        <DevWardrobe onChange={setDevOutfit} value={devOutfit} />
         <View style={styles.footer}>
           <View>
             <Text style={type.eyebrow}>Your companion</Text>
@@ -81,28 +88,32 @@ export default function HomeScreen() {
         <View style={{ gap: 8 }}>
           {upcoming.length ? (
             upcoming.map((task, index) => (
-              <Pressable key={task.id} onPress={() => router.navigate("/tasks")} style={styles.upcoming}>
-                <View style={[styles.dot, index === 1 && { backgroundColor: colors.yellow }]} />
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={styles.upcomingTitle}>{task.title}</Text>
-                  <Text style={styles.upcomingTime}>{task.time}</Text>
-                </View>
-                <ChevronRight color={colors.ink} size={18} />
-              </Pressable>
+              <Animated.View entering={listEnter} exiting={listExit} key={task.id} layout={listLayout}>
+                <Pressable onPress={() => router.navigate("/tasks")} style={styles.upcoming}>
+                  <View style={[styles.dot, index === 1 && { backgroundColor: colors.yellow }]} />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={styles.upcomingTitle}>{task.title}</Text>
+                    <Text style={styles.upcomingTime}>{task.time}</Text>
+                  </View>
+                  <ChevronRight color={colors.ink} size={18} />
+                </Pressable>
+              </Animated.View>
             ))
           ) : (
-            <View style={styles.empty}>
+            <Animated.View entering={listEnter} style={styles.empty}>
               <Text style={styles.emptyText}>All done for today. Tasqi is proud of you.</Text>
-            </View>
+            </Animated.View>
           )}
         </View>
 
-        <Button
-          icon={(c) => <Plus color={c} size={19} />}
-          label="Add a task"
-          onPress={() => router.navigate("/tasks")}
-          style={{ marginTop: 12 }}
-        />
+        <Animated.View layout={listLayout}>
+          <Button
+            icon={(c) => <Plus color={c} size={19} />}
+            label="Add a task"
+            onPress={() => router.navigate("/tasks")}
+            style={{ marginTop: 12 }}
+          />
+        </Animated.View>
       </View>
     </Screen>
   )

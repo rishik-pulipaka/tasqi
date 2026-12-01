@@ -5,31 +5,6 @@ import type { TaskObserver } from "./TaskObserver";
 // 4. TASK HIERARCHY (ABSTRACT SUBJECT & SUBCLASSES)
 // ----------------------------------------------------------------------------
 
-/**
- * Everything about a task's progress that has to survive a save/load or a
- * UI-state round trip. Get it with getProgress(), put it back with
- * restoreState().
- */
-export type TaskProgress = {
-  isCompleted: boolean;
-  /** The completion reward has been paid. Stays true if the task is un-checked. */
-  rewardGranted: boolean;
-  /** The deadline passed while incomplete and the penalty was applied. */
-  isExpired: boolean;
-};
-
-const HOUR_MS = 60 * 60 * 1000;
-
-const assertNonEmpty = (value: string, field: string) => {
-  if (!value || !value.trim()) throw new Error(`${field} must not be empty`);
-};
-
-const assertValidDate = (value: Date, field: string) => {
-  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
-    throw new Error(`${field} must be a valid Date`);
-  }
-};
-
 export abstract class Task {
   private taskId: string;
   private title: string;
@@ -63,6 +38,71 @@ export abstract class Task {
     this.observers = [];
   }
 
+  // --- Observers ------------------------------------------------------------
+
+  /** (Diagram: addObserver) */
+  public attachObserver(observer: TaskObserver): void {
+    if (!this.observers.includes(observer)) {
+      this.observers.push(observer);
+    }
+  }
+
+  /** (Diagram: removeObserver) */
+  public detachObserver(observer: TaskObserver): void {
+    const index = this.observers.indexOf(observer);
+    if (index !== -1) this.observers.splice(index, 1);
+  }
+
+  /** Only the task itself decides when completion/expiry events happen. */
+  protected notifyObservers(isSuccess: boolean): void {
+    // Copy first so an observer detaching itself doesn't skip the next one.
+    for (const observer of [...this.observers]) {
+      if (isSuccess) observer.onTaskCompleted(this);
+      else observer.onTaskExpired(this);
+    }
+  }
+
+  // --- Completion -----------------------------------------------------------
+
+  /**
+   * Marks the task done. Observers are notified (reward paid) only the first
+   * time, and never for a task that already expired, so un-checking and
+   * re-checking can't farm coins and late completion earns nothing.
+   * @returns true if the task changed from incomplete to complete.
+   */
+  public markAsCompleted(): boolean {
+    if (this.isCompleted) return false;
+    this.isCompleted = true;
+    if (!this.rewardGranted && !this.isExpired) {
+      this.rewardGranted = true;
+      this.notifyObservers(true);
+    }
+    return true;
+  }
+
+  // --- Deadlines ------------------------------------------------------------
+
+  public isOverdue(now: Date = new Date()): boolean {
+    return !this.isCompleted && now > this.getDeadline();
+  }
+
+  // --- Rewards --------------------------------------------------------------
+
+  public calculateRewardCoins(): number {
+    return this.baseRewardCoins;
+  }
+
+  /** (Diagram: calculateHealthPenalty) */
+  public getHealthPenalty(): number {
+    return 15;
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  // --- Getters --------------------------------------------------------------
+
   public getTaskId(): string {
     return this.taskId;
   }
@@ -91,18 +131,7 @@ export abstract class Task {
     return new Date(this.dueDate);
   }
 
-  // --- Observers ------------------------------------------------------------
-
-  public attachObserver(observer: TaskObserver): void {
-    if (!this.observers.includes(observer)) {
-      this.observers.push(observer);
-    }
-  }
-
-  public detachObserver(observer: TaskObserver): void {
-    const index = this.observers.indexOf(observer);
-    if (index !== -1) this.observers.splice(index, 1);
-  }
+  // --- Observer helpers -----------------------------------------------------
 
   public hasObserver(observer: TaskObserver): boolean {
     return this.observers.includes(observer);
@@ -112,38 +141,13 @@ export abstract class Task {
     return [...this.observers];
   }
 
-  /** Only the task itself decides when completion/expiry events happen. */
-  protected notifyObservers(isSuccess: boolean): void {
-    // Copy first so an observer detaching itself doesn't skip the next one.
-    for (const observer of [...this.observers]) {
-      if (isSuccess) observer.onTaskCompleted(this);
-      else observer.onTaskExpired(this);
-    }
-  }
-
   protected notifyExtended(healthCost: number): void {
     for (const observer of [...this.observers]) {
       observer.onTaskExtended?.(this, healthCost);
     }
   }
 
-  // --- Completion -----------------------------------------------------------
-
-  /**
-   * Marks the task done. Observers are notified (reward paid) only the first
-   * time, and never for a task that already expired, so un-checking and
-   * re-checking can't farm coins and late completion earns nothing.
-   * @returns true if the task changed from incomplete to complete.
-   */
-  public markAsCompleted(): boolean {
-    if (this.isCompleted) return false;
-    this.isCompleted = true;
-    if (!this.rewardGranted && !this.isExpired) {
-      this.rewardGranted = true;
-      this.notifyObservers(true);
-    }
-    return true;
-  }
+  // --- Un-completing and expiring -------------------------------------------
 
   /**
    * Un-checks the task. The reward already paid is kept, and completing it
@@ -154,12 +158,6 @@ export abstract class Task {
     if (!this.isCompleted) return false;
     this.isCompleted = false;
     return true;
-  }
-
-  // --- Deadlines ------------------------------------------------------------
-
-  public isOverdue(now: Date = new Date()): boolean {
-    return !this.isCompleted && now > this.getDeadline();
   }
 
   /**
@@ -174,16 +172,6 @@ export abstract class Task {
     this.isExpired = true;
     this.notifyObservers(false);
     return true;
-  }
-
-  // --- Rewards --------------------------------------------------------------
-
-  public calculateRewardCoins(): number {
-    return this.baseRewardCoins;
-  }
-
-  public getHealthPenalty(): number {
-    return 15;
   }
 
   // --- Saving / loading -----------------------------------------------------
@@ -247,32 +235,6 @@ export class MeetingEvent extends Task {
     this.checkInWindowEnd = new Date(windowEnd);
   }
 
-  public getLocation(): Location {
-    return this.location;
-  }
-  public getDurationMinutes(): number {
-    return this.durationMinutes;
-  }
-  public getCheckInWindow(): { start: Date; end: Date } {
-    return {
-      start: new Date(this.checkInWindowStart),
-      end: new Date(this.checkInWindowEnd),
-    };
-  }
-
-  /** A meeting is missed once its check-in window closes. */
-  public override getDeadline(): Date {
-    return new Date(this.checkInWindowEnd);
-  }
-
-  public isCheckInOpen(now: Date = new Date()): boolean {
-    return now >= this.checkInWindowStart && now <= this.checkInWindowEnd;
-  }
-
-  public isUserAtLocation(userLocation: Location, accuracyMeters = 0): boolean {
-    return this.location.contains(userLocation, accuracyMeters);
-  }
-
   /**
    * Completes the meeting if `now` is inside the check-in window and the
    * user is inside the geofence. After the window closes, the meeting expires
@@ -304,6 +266,36 @@ export class MeetingEvent extends Task {
     }
   }
 
+  public isUserAtLocation(userLocation: Location, accuracyMeters = 0): boolean {
+    return this.location.contains(userLocation, accuracyMeters);
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  public getLocation(): Location {
+    return this.location;
+  }
+  public getDurationMinutes(): number {
+    return this.durationMinutes;
+  }
+  public getCheckInWindow(): { start: Date; end: Date } {
+    return {
+      start: new Date(this.checkInWindowStart),
+      end: new Date(this.checkInWindowEnd),
+    };
+  }
+
+  /** A meeting is missed once its check-in window closes. */
+  public override getDeadline(): Date {
+    return new Date(this.checkInWindowEnd);
+  }
+
+  public isCheckInOpen(now: Date = new Date()): boolean {
+    return now >= this.checkInWindowStart && now <= this.checkInWindowEnd;
+  }
+
   /** Meetings can only be completed through checkIn(). */
   public override markAsCompleted(): boolean {
     if (!this.checkingIn) return false;
@@ -319,8 +311,6 @@ export class MeetingEvent extends Task {
 // ----------------------------------------------------------------------------
 // ToDoTask: a regular task whose deadline can be pushed back for a cost
 // ----------------------------------------------------------------------------
-export type ToDoProgress = TaskProgress & { extensionsUsed: number };
-
 export class ToDoTask extends Task {
   private allowExtension: boolean;
   private extensionCostHealth: number;
@@ -347,6 +337,26 @@ export class ToDoTask extends Task {
     this.maxExtensions = maxExtensions;
   }
 
+  /**
+   * Pushes the due date back by `hours` and charges the pet
+   * extensionCostHealth (through onTaskExtended).
+   * @returns false (and changes nothing) if hours is not a positive number,
+   * extensions are off, the limit is reached, or the task is done/expired.
+   */
+  public requestDeadlineExtension(hours: number): boolean {
+    if (!Number.isFinite(hours) || hours <= 0 || !this.canExtend()) {
+      return false;
+    }
+    this.dueDate = new Date(this.dueDate.getTime() + hours * HOUR_MS);
+    this.extensionsUsed += 1;
+    this.notifyExtended(this.extensionCostHealth);
+    return true;
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
   public getExtensionCostHealth(): number {
     return this.extensionCostHealth;
   }
@@ -365,22 +375,6 @@ export class ToDoTask extends Task {
       !this.getIsExpired() &&
       this.extensionsUsed < this.maxExtensions
     );
-  }
-
-  /**
-   * Pushes the due date back by `hours` and charges the pet
-   * extensionCostHealth (through onTaskExtended).
-   * @returns false (and changes nothing) if hours is not a positive number,
-   * extensions are off, the limit is reached, or the task is done/expired.
-   */
-  public requestDeadlineExtension(hours: number): boolean {
-    if (!Number.isFinite(hours) || hours <= 0 || !this.canExtend()) {
-      return false;
-    }
-    this.dueDate = new Date(this.dueDate.getTime() + hours * HOUR_MS);
-    this.extensionsUsed += 1;
-    this.notifyExtended(this.extensionCostHealth);
-    return true;
   }
 
   public override getProgress(): ToDoProgress {
@@ -402,8 +396,6 @@ export class ToDoTask extends Task {
 // ----------------------------------------------------------------------------
 // JointTask: shared by several users, completed when every participant is done
 // ----------------------------------------------------------------------------
-export type JointProgress = TaskProgress & { completedParticipantIds: string[] };
-
 export class JointTask extends Task {
   private participantIds: string[];
   private groupMultiplier: number;
@@ -434,6 +426,21 @@ export class JointTask extends Task {
     this.groupMultiplier = groupMultiplier;
   }
 
+  /** (Diagram: verifyAllParticipantsPresent) */
+  public verifyAllParticipantsAttended(): boolean {
+    return this.participantIds.every((id) =>
+      this.completedParticipantIds.has(id)
+    );
+  }
+
+  public override calculateRewardCoins(): number {
+    return Math.floor(super.calculateRewardCoins() * this.groupMultiplier);
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
   public getParticipantIds(): string[] {
     return [...this.participantIds];
   }
@@ -450,16 +457,6 @@ export class JointTask extends Task {
   }
   public hasParticipantFinished(userId: string): boolean {
     return this.completedParticipantIds.has(userId);
-  }
-
-  public override calculateRewardCoins(): number {
-    return Math.floor(super.calculateRewardCoins() * this.groupMultiplier);
-  }
-
-  public verifyAllParticipantsAttended(): boolean {
-    return this.participantIds.every((id) =>
-      this.completedParticipantIds.has(id)
-    );
   }
 
   /**
@@ -522,3 +519,36 @@ export class JointTask extends Task {
     }
   }
 }
+
+// ============================================================================
+// HELPER FUNCTIONS / TYPES (used by the classes above)
+// ============================================================================
+
+/**
+ * Everything about a task's progress that has to survive a save/load or a
+ * UI-state round trip. Get it with getProgress(), put it back with
+ * restoreState().
+ */
+export type TaskProgress = {
+  isCompleted: boolean;
+  /** The completion reward has been paid. Stays true if the task is un-checked. */
+  rewardGranted: boolean;
+  /** The deadline passed while incomplete and the penalty was applied. */
+  isExpired: boolean;
+};
+
+export type ToDoProgress = TaskProgress & { extensionsUsed: number };
+
+export type JointProgress = TaskProgress & { completedParticipantIds: string[] };
+
+const HOUR_MS = 60 * 60 * 1000;
+
+const assertNonEmpty = (value: string, field: string) => {
+  if (!value || !value.trim()) throw new Error(`${field} must not be empty`);
+};
+
+const assertValidDate = (value: Date, field: string) => {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    throw new Error(`${field} must be a valid Date`);
+  }
+};

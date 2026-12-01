@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native"
+import Animated, { FadeInDown } from "react-native-reanimated"
 import Pet from "../components/Pet"
 import Text from "../components/Text"
 import { useApp } from "../context/AppContext"
@@ -36,7 +37,8 @@ export default function LoginScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.card}>
+        {/* The card rises in softly when the screen opens */}
+        <Animated.View entering={FadeInDown.duration(420)} style={styles.card}>
           <View style={styles.brand}>
             <View style={styles.petBox}>
               <View style={{ transform: [{ translateY: 8 }] }}>
@@ -117,7 +119,7 @@ export default function LoginScreen() {
           </View>
 
           <Text style={styles.note}>This prototype accepts any username and password.</Text>
-        </View>
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   )
