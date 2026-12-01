@@ -26,7 +26,7 @@ const MOOD: Record<PetState, { status: string; headline: string }> = {
 
 export default function HomeScreen() {
   const router = useRouter()
-  const { tasks, username, pet } = useApp()
+  const { tasks, profile, pet, streak } = useApp()
   // DEV ONLY: accessories picked in the dev wardrobe, for previewing visuals.
   // SHOP: replace with the ids of the pet's equipped accessories.
   const [devOutfit, setDevOutfit] = useState<string[]>([])
@@ -46,7 +46,7 @@ export default function HomeScreen() {
     <Screen>
       <TopBar
         detail={today.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}
-        title={`Hi, ${username}`}
+        title={`Hi, ${profile?.firstName ?? "friend"}`}
       />
 
       <View style={styles.petCard}>
@@ -69,7 +69,7 @@ export default function HomeScreen() {
             <Text style={type.h2}>{mood.headline}</Text>
           </View>
           <View style={styles.streak}>
-            <Text style={styles.streakText}>4 day streak</Text>
+            <Text style={styles.streakText}>{streak} day streak</Text>
           </View>
         </View>
       </View>

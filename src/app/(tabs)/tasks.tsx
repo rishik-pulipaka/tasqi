@@ -64,14 +64,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Animated, {
-  useAnimatedProps,
-  useAnimatedStyle,
-  useSharedValue,
-  withSequence,
-  withSpring,
-  withTiming,
-} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
 import Button from "../../components/Button";
@@ -103,17 +95,7 @@ import {
   requestCalendarAccess,
   type CalendarEventItem,
 } from "../../utils/calendar";
-import {
-  DURATION,
-  EASE_OUT,
-  listEnter,
-  listExit,
-  listLayout,
-  SOFT_SPRING,
-} from "../../utils/motion";
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+import { openGoogleCalendarEvent } from "../../services/GoogleCalendar";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -160,15 +142,6 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
   const circumference = 2 * Math.PI * r;
   const fraction = total ? done / total : 0;
 
-  // Fill the ring smoothly instead of jumping when a task is checked
-  const progress = useSharedValue(fraction);
-  useEffect(() => {
-    progress.set(withTiming(fraction, { duration: DURATION.slow, easing: EASE_OUT }));
-  }, [fraction, progress]);
-  const arcProps = useAnimatedProps(() => ({
-    strokeDashoffset: circumference * (1 - progress.get()),
-  }));
-
   return (
     <View
       style={{
@@ -187,8 +160,7 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
           stroke="#dedbe8"
           strokeWidth={stroke}
         />
-        <AnimatedCircle
-          animatedProps={arcProps}
+        <Circle
           cx={size / 2}
           cy={size / 2}
           fill="none"
@@ -196,51 +168,13 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
           r={r}
           rotation={-90}
           stroke={colors.lavender}
-          strokeDasharray={`${circumference} ${circumference}`}
+          strokeDasharray={`${circumference * fraction} ${circumference}`}
           strokeLinecap="butt"
           strokeWidth={stroke}
         />
       </Svg>
       <Text style={{ fontFamily: fonts.bold, fontSize: 11.5 }}>{total}</Text>
     </View>
-  );
-}
-
-// Checkbox with a small "pop" when a task gets completed
-function TaskCheck({
-  done,
-  label,
-  onPress,
-}: {
-  done: boolean;
-  label: string;
-  onPress: () => void;
-}) {
-  const scale = useSharedValue(1);
-  const popStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.get() }],
-  }));
-
-  const press = () => {
-    if (!done) {
-      scale.set(
-        withSequence(
-          withTiming(1.15, { duration: 110 }),
-          withSpring(1, SOFT_SPRING)
-        )
-      );
-    }
-    onPress();
-  };
-
-  return (
-    <AnimatedPressable
-      accessibilityLabel={label}
-      onPress={press}
-      style={[styles.check, done && styles.checkDone, popStyle]}
-    >
-      {done && <Check color="#fff" size={15} strokeWidth={3} />}
-    </AnimatedPressable>
   );
 }
 
@@ -260,6 +194,10 @@ export default function TasksScreen() {
   const [when, setWhen] = useState(new Date()); // date + time chosen in the popup
   const [picker, setPicker] = useState<"date" | "time" | null>(null);
   const [newType, setNewType] = useState<TaskType>("other");
+  // Where a new task's calendar event goes. Google is the default: the
+  // device path writes to the phone's default store (Apple Calendar on
+  // iOS), which is not where everyone's events live.
+  const [newCalendar, setNewCalendar] = useState<"google" | "device">("google");
   const [newLocation, setNewLocation] = useState<Place | undefined>();
   const [places, setPlaces] = useState<Place[]>(savedLocations);
   const [locMenuOpen, setLocMenuOpen] = useState(false);
@@ -412,12 +350,22 @@ export default function TasksScreen() {
     const task = createTask(newTitle.trim(), when, newType, newLocation);
     withUser((user) => user.addTask(task));
     saveTaskToServer(task);
-    // Write back to the device calendar: one-hour event at the task's date
-    // and time. The new task is already in the list, so the event id is
+    // Mirror the task to a calendar: one-hour event at the task's date and
+    // time. Google opens a pre-filled Google Calendar form for the user to
+    // save; Device writes straight to the phone's calendar store. For the
+    // device path the new task is already in the list, so the event id is
     // patched onto it directly instead of going through withUser again.
     const start = new Date(when);
     const end = new Date(start.getTime() + 60 * 60 * 1000);
-    createCalendarEvent({ title: task.getTitle(), start, end }).then(
+    if (newCalendar === "google") {
+      void openGoogleCalendarEvent({
+        title: task.getTitle(),
+        start,
+        end,
+        details: "Created from a Tasqi task.",
+        location: newLocation?.name,
+      });
+    } else createCalendarEvent({ title: task.getTitle(), start, end }).then(
       (eventId) => {
         if (!eventId) return;
         setTasks(
@@ -434,6 +382,7 @@ export default function TasksScreen() {
     setSelectedDate(when); // show the day the task was placed on
     setNewTitle("");
     setNewType("other");
+    setNewCalendar("google");
     setNewLocation(undefined);
     closeAdd();
   };
@@ -490,11 +439,7 @@ export default function TasksScreen() {
 
       {/* Menu sits in normal flow (not absolute) so taps work on iOS and Android */}
       {periodMenuOpen && (
-        <Animated.View
-          entering={listEnter}
-          exiting={listExit}
-          style={styles.menu}
-        >
+        <View style={styles.menu}>
           {(["day", "week", "month"] as Period[]).map((option) => (
             <Pressable
               key={option}
@@ -518,10 +463,10 @@ export default function TasksScreen() {
               {period === option && <Check color={colors.lavender} size={16} />}
             </Pressable>
           ))}
-        </Animated.View>
+        </View>
       )}
 
-      <Animated.View layout={listLayout} style={styles.panel}>
+      <View style={styles.panel}>
         <View style={styles.panelHeading}>
           <View>
             <Text style={type.eyebrow}>
@@ -537,22 +482,20 @@ export default function TasksScreen() {
         <View style={styles.list}>
           {visibleTasks.length ? (
             visibleTasks.map((task) => (
-              <Animated.View
-                entering={listEnter}
-                exiting={listExit}
-                key={task.id}
-                layout={listLayout}
-                style={styles.row}
-              >
-                <TaskCheck
-                  done={task.done}
-                  label={
+              <View key={task.id} style={styles.row}>
+                <Pressable
+                  accessibilityLabel={
                     task.done
                       ? `Mark ${task.title} incomplete`
                       : `Complete ${task.title}`
                   }
                   onPress={() => toggleTask(task.id)}
-                />
+                  style={[styles.check, task.done && styles.checkDone]}
+                >
+                  {task.done && (
+                    <Check color="#fff" size={15} strokeWidth={3} />
+                  )}
+                </Pressable>
                 <View style={{ flex: 1, gap: 3 }}>
                   <Text
                     style={[styles.rowTitle, task.done && styles.rowTitleDone]}
@@ -586,35 +529,33 @@ export default function TasksScreen() {
                   )}
                 </View>
                 {deleteMode && (
-                  <AnimatedPressable
+                  <Pressable
                     accessibilityLabel={`Delete ${task.title}`}
-                    entering={listEnter}
-                    exiting={listExit}
                     onPress={() => deleteTask(task.id)}
                     style={styles.deleteBtn}
                   >
                     <Trash2 color={colors.coralDark} size={17} />
-                  </AnimatedPressable>
+                  </Pressable>
                 )}
-              </Animated.View>
+              </View>
             ))
           ) : (
-            <Animated.View entering={listEnter} style={styles.empty}>
+            <View style={styles.empty}>
               <Pet small />
               <Text style={styles.emptyTitle}>No tasks here yet</Text>
               <Text style={styles.emptyText}>
                 Add one and give Tasqi something to cheer for.
               </Text>
-            </Animated.View>
+            </View>
           )}
         </View>
-      </Animated.View>
+      </View>
 
-      <Animated.View layout={listLayout} style={[styles.panel, { marginTop: 13 }]}>
+      <View style={[styles.panel, { marginTop: 13 }]}>
         <View style={styles.panelHeading}>
           <View>
             <Text style={type.eyebrow}>From your device</Text>
-            <Text style={type.h2}>Apple Calendar</Text>
+            <Text style={type.h2}>Device calendar</Text>
           </View>
         </View>
         {calStatus !== "granted" ? (
@@ -622,9 +563,9 @@ export default function TasksScreen() {
             <Text style={styles.rowMetaText}>
               {calStatus === "denied"
                 ? "Calendar access is off. Turn it on for Tasqi in Settings, then reopen this screen."
-                : "See your Apple Calendar events next to your tasks for the day, week, or month you are viewing."}
+                : "See your calendar events next to your tasks for the day, week, or month you are viewing."}
             </Text>
-            <Button label="Connect Apple Calendar" onPress={connectCalendar} />
+            <Button label="Connect calendar" onPress={connectCalendar} />
           </View>
         ) : calLoading ? (
           <Text style={[styles.rowMetaText, { paddingTop: 14 }]}>
@@ -660,9 +601,9 @@ export default function TasksScreen() {
             No calendar events in this view.
           </Text>
         )}
-      </Animated.View>
+      </View>
 
-      <Animated.View layout={listLayout} style={styles.actions}>
+      <View style={styles.actions}>
         <Button
           icon={(c) => <CirclePlus color={c} size={19} />}
           label="Add task"
@@ -677,7 +618,7 @@ export default function TasksScreen() {
           style={{ flex: 1 }}
           variant="secondary"
         />
-      </Animated.View>
+      </View>
 
       <Modal
         animationType="slide"
@@ -798,6 +739,37 @@ export default function TasksScreen() {
                         ]}
                       >
                         {cap(t)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <Text style={styles.modalLabel}>Calendar</Text>
+                <View style={styles.chips}>
+                  {(
+                    [
+                      ["google", "Google Calendar"],
+                      ["device", "Device calendar"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Pressable
+                      key={value}
+                      onPress={() => setNewCalendar(value)}
+                      style={[
+                        styles.chip,
+                        newCalendar === value && {
+                          backgroundColor: colors.lavenderSoft,
+                          borderColor: colors.lavender,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          newCalendar === value && { color: colors.lavender },
+                        ]}
+                      >
+                        {label}
                       </Text>
                     </Pressable>
                   ))}
