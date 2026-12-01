@@ -1,5 +1,5 @@
-import { ChevronRight, Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react-native"
-import { useRef, useState, type ComponentRef } from "react"
+import { ChevronRight, Eye, EyeOff, LockKeyhole, Mail, PawPrint, UserRound } from "lucide-react-native"
+import { useState } from "react"
 import {
   KeyboardAvoidingView,
   Platform,
@@ -13,21 +13,47 @@ import Animated, { FadeInDown } from "react-native-reanimated"
 import Pet from "../components/Pet"
 import Text from "../components/Text"
 import { useApp } from "../context/AppContext"
+import { signIn, signUp } from "../services/backend"
 import { colors, fonts, shadow, type } from "../theme"
 
+// The login screen. Two modes: sign in with an existing account, or create
+// a new one. Creating an account asks for a first and last name (the app
+// greets you by first name), a pet name (your pet is actually yours now),
+// a unique username, an email, and a password.
 export default function LoginScreen() {
-  const { login } = useApp()
+  const { signInAs } = useApp()
+  const [mode, setMode] = useState<"signin" | "signup">("signin")
+  const [firstName, setFirstName] = useState("")
+  const [lastName, setLastName] = useState("")
+  const [petName, setPetName] = useState("")
   const [username, setUsername] = useState("")
+  const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
-  const [focused, setFocused] = useState<"username" | "password" | null>(null)
-  const passwordRef = useRef<ComponentRef<typeof TextInput>>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const canSubmit = !!username.trim() && !!password
+  const canSubmit =
+    !busy &&
+    (mode === "signin"
+      ? !!email.trim() && !!password
+      : !!firstName.trim() && !!lastName.trim() && !!username.trim() && !!email.trim() && password.length >= 6)
 
-  const submit = () => {
+  // Signs in or creates the account, then hands the profile to the app.
+  const submit = async () => {
     if (!canSubmit) return
-    login(username.trim())
+    setBusy(true)
+    setError(null)
+    const result =
+      mode === "signin"
+        ? await signIn(email, password)
+        : await signUp({ firstName, lastName, petName, username, email, password })
+    setBusy(false)
+    if ("error" in result) {
+      setError(result.error)
+      return
+    }
+    signInAs(result.profile)
   }
 
   return (
@@ -46,45 +72,103 @@ export default function LoginScreen() {
               </View>
             </View>
             <Text style={type.eyebrow}>Welcome to Tasqi</Text>
-            <Text style={[type.h1, { fontSize: 28, textAlign: "center" }]}>Good to see you</Text>
+            <Text style={[type.h1, { fontSize: 28, textAlign: "center" }]}>
+              {mode === "signin" ? "Good to see you" : "Join Tasqi"}
+            </Text>
             <Text style={styles.brandCopy}>
-              Log in to check on your pet and keep your momentum going.
+              {mode === "signin"
+                ? "Log in to check on your pet and keep your momentum going."
+                : "Make your account, name your pet, and start finishing things together."}
             </Text>
           </View>
 
           <View style={styles.form}>
-            <Text style={styles.label}>Username</Text>
-            <View style={[styles.input, focused === "username" && styles.inputFocused]}>
-              <UserRound color={colors.lavender} size={19} />
+            {mode === "signup" ? (
+              <>
+                <View style={styles.row}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>First name</Text>
+                    <View style={styles.input}>
+                      <TextInput
+                        autoCapitalize="words"
+                        onChangeText={setFirstName}
+                        placeholder="First"
+                        placeholderTextColor="#aaa6b2"
+                        style={styles.textInput}
+                        value={firstName}
+                      />
+                    </View>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Last name</Text>
+                    <View style={styles.input}>
+                      <TextInput
+                        autoCapitalize="words"
+                        onChangeText={setLastName}
+                        placeholder="Last"
+                        placeholderTextColor="#aaa6b2"
+                        style={styles.textInput}
+                        value={lastName}
+                      />
+                    </View>
+                  </View>
+                </View>
+
+                <Text style={[styles.label, { marginTop: 15 }]}>Pet name</Text>
+                <View style={styles.input}>
+                  <PawPrint color={colors.lavender} size={19} />
+                  <TextInput
+                    autoCapitalize="words"
+                    onChangeText={setPetName}
+                    placeholder="What is your pet called?"
+                    placeholderTextColor="#aaa6b2"
+                    style={styles.textInput}
+                    value={petName}
+                  />
+                </View>
+
+                <Text style={[styles.label, { marginTop: 15 }]}>Username</Text>
+                <View style={styles.input}>
+                  <UserRound color={colors.lavender} size={19} />
+                  <TextInput
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    onChangeText={setUsername}
+                    placeholder="Pick a unique username"
+                    placeholderTextColor="#aaa6b2"
+                    style={styles.textInput}
+                    value={username}
+                  />
+                </View>
+              </>
+            ) : null}
+
+            <Text style={[styles.label, mode === "signup" && { marginTop: 15 }]}>Email</Text>
+            <View style={styles.input}>
+              <Mail color={colors.lavender} size={19} />
               <TextInput
                 autoCapitalize="none"
-                autoComplete="username"
+                autoComplete="email"
                 autoCorrect={false}
-                onBlur={() => setFocused(null)}
-                onChangeText={setUsername}
-                onFocus={() => setFocused("username")}
-                onSubmitEditing={() => passwordRef.current?.focus()}
-                placeholder="Enter your username"
+                keyboardType="email-address"
+                onChangeText={setEmail}
+                placeholder="Enter your email"
                 placeholderTextColor="#aaa6b2"
-                returnKeyType="next"
                 style={styles.textInput}
-                value={username}
+                value={email}
               />
             </View>
 
             <Text style={[styles.label, { marginTop: 15 }]}>Password</Text>
-            <View style={[styles.input, focused === "password" && styles.inputFocused]}>
+            <View style={styles.input}>
               <LockKeyhole color={colors.lavender} size={19} />
               <TextInput
                 autoCapitalize="none"
-                autoComplete="current-password"
-                onBlur={() => setFocused(null)}
+                autoComplete={mode === "signin" ? "current-password" : "new-password"}
                 onChangeText={setPassword}
-                onFocus={() => setFocused("password")}
                 onSubmitEditing={submit}
-                placeholder="Enter your password"
+                placeholder={mode === "signin" ? "Enter your password" : "At least 6 characters"}
                 placeholderTextColor="#aaa6b2"
-                ref={passwordRef}
                 returnKeyType="go"
                 secureTextEntry={!showPassword}
                 style={styles.textInput}
@@ -104,6 +188,8 @@ export default function LoginScreen() {
               </Pressable>
             </View>
 
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+
             <Pressable
               disabled={!canSubmit}
               onPress={submit}
@@ -113,12 +199,22 @@ export default function LoginScreen() {
                 !canSubmit && styles.buttonDisabled,
               ]}
             >
-              <Text style={styles.buttonText}>Login</Text>
+              <Text style={styles.buttonText}>{busy ? "One sec..." : mode === "signin" ? "Login" : "Create account"}</Text>
               <ChevronRight color="#fff" size={20} />
             </Pressable>
-          </View>
 
-          <Text style={styles.note}>This prototype accepts any username and password.</Text>
+            <Pressable
+              onPress={() => {
+                setMode(mode === "signin" ? "signup" : "signin")
+                setError(null)
+              }}
+              style={styles.switcher}
+            >
+              <Text style={styles.switcherText}>
+                {mode === "signin" ? "New here? Create an account" : "Already have an account? Log in"}
+              </Text>
+            </Pressable>
+          </View>
         </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -161,6 +257,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   form: { marginTop: 24 },
+  row: { flexDirection: "row", gap: 10 },
   label: {
     marginLeft: 2,
     marginBottom: 7,
@@ -181,9 +278,9 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     borderRadius: 14,
   },
-  inputFocused: { borderColor: "#aaa3e4" },
   textInput: { flex: 1, minWidth: 0, padding: 0, color: colors.ink, fontFamily: fonts.body, fontSize: 16 },
   eye: { width: 38, height: 38, marginRight: -7, alignItems: "center", justifyContent: "center" },
+  error: { marginTop: 14, color: colors.coral, fontFamily: fonts.semibold, fontSize: 13, textAlign: "center" },
   button: {
     minHeight: 52,
     marginTop: 22,
@@ -199,5 +296,6 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: { opacity: 0.48, shadowOpacity: 0, elevation: 0 },
   buttonText: { color: "#fff", fontFamily: fonts.bold, fontSize: 16, letterSpacing: 0.2 },
-  note: { marginTop: 16, color: colors.muted, fontSize: 10.5, textAlign: "center" },
+  switcher: { marginTop: 16, alignItems: "center", paddingVertical: 4 },
+  switcherText: { color: colors.lavender, fontFamily: fonts.semibold, fontSize: 13 },
 })
