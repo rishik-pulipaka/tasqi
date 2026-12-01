@@ -12,6 +12,9 @@ const makeScheduler = () => {
   let next = 0;
   const scheduler: jest.Mocked<NotificationScheduler> = {
     schedule: jest.fn(async (_title: string, _body: string, _date: Date | null) => `n${++next}`),
+    scheduleDaily: jest.fn(
+      async (_title: string, _body: string, _hour: number, _minute: number) => `d${++next}`
+    ),
     cancel: jest.fn(async (_id: string) => {}),
   };
   return scheduler;
@@ -37,6 +40,86 @@ describe("NotificationManager", () => {
   });
 
   describe("scheduleTaskReminder", () => {
+    it("schedules a reminder 30 minutes before the deadline", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+
+      const id = await manager.scheduleTaskReminder(
+        new ToDoTask("t1", "Essay", minutesFromNow(120))
+      );
+
+      expect(id).toBe("n1");
+      expect(scheduler.schedule).toHaveBeenCalledWith(
+        "Task due soon",
+        expect.stringContaining("Essay"),
+        minutesFromNow(90)
+      );
+    });
+
+    it("doesn't schedule a duplicate when called again for the same task", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+
+      // runWithUser rebuilds the task each time, so use a fresh object
+      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)));
+      const again = await manager.scheduleTaskReminder(
+        new ToDoTask("t1", "Essay", minutesFromNow(120))
+      );
+
+      expect(again).toBe("n1");
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+      expect(scheduler.cancel).not.toHaveBeenCalled();
+    });
+
+    it("doesn't duplicate when two calls overlap", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+
+      await Promise.all([
+        manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120))),
+        manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120))),
+      ]);
+
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+    });
+
+    it("replaces the reminder when the deadline changes", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)));
+
+      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(180)));
+
+      expect(scheduler.cancel).toHaveBeenCalledWith("n1");
+      expect(manager.getScheduledIds("t1")).toEqual(["n2"]);
+    });
+
+    it("skips a completed task and cancels its old reminder", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)));
+      const done = new ToDoTask("t1", "Essay", minutesFromNow(120));
+      done.markAsCompleted();
+
+      expect(await manager.scheduleTaskReminder(done)).toBeNull();
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+      expect(scheduler.cancel).toHaveBeenCalledWith("n1");
+    });
+
+    it("drops a reminder that was cancelled while it was being scheduled", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+
+      const pending = manager.scheduleTaskReminder(
+        new ToDoTask("t1", "Essay", minutesFromNow(120))
+      );
+      await manager.cancelNotification("t1");
+
+      expect(await pending).toBeNull();
+      expect(scheduler.cancel).toHaveBeenCalledWith("n1");
+      expect(manager.getScheduledIds("t1")).toEqual([]);
+    });
+
 
     it("skips a reminder whose time has already passed", async () => {
       const scheduler = makeScheduler();
@@ -58,6 +141,111 @@ describe("NotificationManager", () => {
       await expect(
         manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)))
       ).resolves.toBeNull();
+    });
+  });
+
+  describe("scheduleDailyCheckIn", () => {
+    it("schedules a daily reminder at 9:00 by default", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+
+      expect(await manager.scheduleDailyCheckIn()).toBe("d1");
+      expect(scheduler.scheduleDaily).toHaveBeenCalledWith(
+        "Check in on Tasqi",
+        expect.any(String),
+        9,
+        0
+      );
+    });
+
+    it("replaces the earlier daily reminder", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleDailyCheckIn();
+
+      await manager.scheduleDailyCheckIn(20, 30);
+
+      expect(scheduler.cancel).toHaveBeenCalledWith("d1");
+      expect(scheduler.scheduleDaily).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.any(String),
+        20,
+        30
+      );
+    });
+
+    it("returns null instead of throwing if scheduling fails", async () => {
+      const scheduler = makeScheduler();
+      scheduler.scheduleDaily.mockRejectedValueOnce(new Error("no permission"));
+      const manager = new NotificationManager("tok", scheduler);
+
+      await expect(manager.scheduleDailyCheckIn()).resolves.toBeNull();
+    });
+  });
+
+  describe("turning reminders off and on", () => {
+    it("cancels every task reminder when turned off", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)));
+      await manager.scheduleTaskReminder(new ToDoTask("t2", "Lab", minutesFromNow(150)));
+
+      manager.setTaskRemindersEnabled(false);
+      await flush();
+
+      expect(scheduler.cancel).toHaveBeenCalledWith("n1");
+      expect(scheduler.cancel).toHaveBeenCalledWith("n2");
+      expect(manager.getScheduledIds("t1")).toEqual([]);
+      expect(manager.getTaskRemindersEnabled()).toBe(false);
+    });
+
+    it("schedules nothing while turned off", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      manager.setTaskRemindersEnabled(false);
+
+      expect(
+        await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)))
+      ).toBeNull();
+      expect(scheduler.schedule).not.toHaveBeenCalled();
+    });
+
+    it("schedules again once turned back on", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      const task = () => new ToDoTask("t1", "Essay", minutesFromNow(120));
+      await manager.scheduleTaskReminder(task());
+      manager.setTaskRemindersEnabled(false);
+      await flush();
+
+      manager.setTaskRemindersEnabled(true);
+      await manager.scheduleTaskReminder(task());
+
+      expect(scheduler.schedule).toHaveBeenCalledTimes(2);
+      expect(manager.getScheduledIds("t1")).toEqual(["n2"]);
+    });
+
+    it("leaves the daily check-in alone", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleDailyCheckIn();
+
+      manager.setTaskRemindersEnabled(false);
+      await flush();
+
+      expect(scheduler.cancel).not.toHaveBeenCalled();
+      expect(manager.hasDailyCheckIn()).toBe(true);
+    });
+
+    it("cancelDailyCheckIn stops the daily reminder", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleDailyCheckIn();
+
+      await manager.cancelDailyCheckIn();
+
+      expect(scheduler.cancel).toHaveBeenCalledWith("d1");
+      expect(manager.hasDailyCheckIn()).toBe(false);
     });
   });
 
@@ -129,7 +317,7 @@ describe("NotificationManager", () => {
       expect(scheduler.cancel).toHaveBeenCalledWith("n1");
     });
 
-    it("sends an immediate 'missed' notification when the task expires", async () => {
+    it("cancels the reminder when the task expires, without a new notification", async () => {
       const { scheduler, user } = setup();
       user.addTask(new ToDoTask("t1", "Essay", minutesFromNow(120)));
       await flush();
@@ -138,11 +326,18 @@ describe("NotificationManager", () => {
       await flush();
 
       expect(scheduler.cancel).toHaveBeenCalledWith("n1");
-      expect(scheduler.schedule).toHaveBeenLastCalledWith(
-        "Task missed",
-        expect.stringContaining("Essay"),
-        null
-      );
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't schedule a reminder for a task added as completed", async () => {
+      const { scheduler, user } = setup();
+      const task = new ToDoTask("t1", "Essay", minutesFromNow(120));
+      task.restoreState({ isCompleted: true });
+
+      user.addTask(task);
+      await flush();
+
+      expect(scheduler.schedule).not.toHaveBeenCalled();
     });
 
     it("moves the reminder when the deadline is extended", async () => {
