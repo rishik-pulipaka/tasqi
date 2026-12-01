@@ -2,6 +2,7 @@
 // buy, own, or equip anything (that's shop logic in src/models/).
 // To remove: delete this file and the <DevWardrobe /> + devOutfit lines in app/(tabs)/index.tsx.
 import { Pressable, View } from "react-native"
+import { useApp } from "../context/AppContext"
 import { ACCESSORIES, ACCESSORY_SLOTS } from "./accessories/catalog"
 import Text from "./Text"
 
@@ -12,7 +13,9 @@ export default function DevWardrobe({
   value: string[]
   onChange: (ids: string[]) => void
 }) {
-  if (!__DEV__) return null
+  const { isDev } = useApp()
+
+  if (!__DEV__ || !isDev) return null
 
   // Tapping one toggles it; it replaces anything already in the same slot
   const toggle = (id: string) => {

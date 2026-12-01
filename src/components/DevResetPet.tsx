@@ -14,9 +14,9 @@ const PRESETS = [
 ]
 
 export default function DevResetPet() {
-  const { setPet } = useApp()
+  const { setPet, isDev } = useApp()
 
-  if (!__DEV__) return null
+  if (!__DEV__ || !isDev) return null
 
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 4, marginTop: 10 }}>
