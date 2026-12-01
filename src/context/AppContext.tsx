@@ -14,7 +14,13 @@ import { initialTasks } from "../data/initialTasks"
 import { initialSocialState } from "../data/socialSeed"
 import { Pet, type PetData, type SocialState, type UserData } from "../models"
 import { closeFinishedDays, runWithUser, type UiTask } from "../models/taskBridge"
-import { activeReminders, setupNotifications } from "../services/notifications"
+import {
+  activeReminders,
+  applyNotificationSettings,
+  defaultNotificationSettings,
+  setupNotifications,
+  type NotificationSettings,
+} from "../services/notifications"
 import type { Task } from "../types"
 
 // How often to look for missed deadlines while the app is open
@@ -27,6 +33,7 @@ const STORAGE_KEYS = {
   user: "tasqi.user",
   social: "tasqi.social",
   username: "tasqi.username",
+  notifications: "tasqi.notifications",
 }
 
 type AppState = {
@@ -43,6 +50,9 @@ type AppState = {
   setSocial: Dispatch<SetStateAction<SocialState>>
   // Current day streak, settled by closeFinishedDays in the expiry check.
   streak: number
+  // The Notifications / Task reminders switches on the Settings screen.
+  notificationSettings: NotificationSettings
+  setNotificationSettings: Dispatch<SetStateAction<NotificationSettings>>
 }
 
 const AppContext = createContext<AppState | null>(null)
@@ -60,6 +70,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   })
   const [username, setUsername] = useState<string | null>(null)
   const [social, setSocial] = useState<SocialState>(initialSocialState)
+  const [notificationSettings, setNotificationSettings] =
+    useState<NotificationSettings>(defaultNotificationSettings)
   // False until the saved data has been read back from the phone.
   const [loaded, setLoaded] = useState(false)
   // Same flag as a ref, so the expiry timer below can see it too.
@@ -80,6 +92,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (savedSocial) setSocial(JSON.parse(savedSocial))
         const savedName = await AsyncStorage.getItem(STORAGE_KEYS.username)
         if (savedName) setUsername(savedName)
+        const savedNotifications = await AsyncStorage.getItem(STORAGE_KEYS.notifications)
+        if (savedNotifications) {
+          setNotificationSettings({ ...defaultNotificationSettings, ...JSON.parse(savedNotifications) })
+        }
       } catch {
         // A broken save should never stop the app from opening.
       }
@@ -98,7 +114,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     AsyncStorage.setItem(STORAGE_KEYS.user, JSON.stringify(userData)).catch(() => {})
     AsyncStorage.setItem(STORAGE_KEYS.social, JSON.stringify(social)).catch(() => {})
     if (username) AsyncStorage.setItem(STORAGE_KEYS.username, username).catch(() => {})
-  }, [loaded, tasks, pet, userData, social, username])
+    AsyncStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(notificationSettings)).catch(() => {})
+  }, [loaded, tasks, pet, userData, social, username, notificationSettings])
 
   // Latest state for the timer below, so the interval is set up once instead
   // of restarting every time a task or the pet changes.
@@ -158,6 +175,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (loaded) checkRef.current()
   }, [loaded])
 
+  // Apply the Settings switches. The check afterwards schedules task
+  // reminders again right away when they are switched back on.
+  useEffect(() => {
+    if (!loaded) return
+    applyNotificationSettings(notificationSettings).then(() => checkRef.current())
+  }, [loaded, notificationSettings])
+
   // Nothing renders until the saved data is back, so no screen ever
   // flashes the starter data over the user's real data.
   if (!loaded) return null
@@ -175,6 +199,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         social,
         setSocial,
         streak: userData.currentStreak,
+        notificationSettings,
+        setNotificationSettings,
       }}
     >
       {children}
