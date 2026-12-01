@@ -1,56 +1,73 @@
-# Welcome to your Expo app 👋
+# Tasqi
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A gamified to-do app. You create tasks, and finishing them keeps your digital pet healthy and earns you points. Miss tasks, and your pet loses health. Tasqi adds accounts, friends, and a leaderboard so staying productive is a little competitive.
 
-## Get started
+Built with Expo (React Native) and Supabase. Runs in Expo Go, no dev build needed.
 
-1. Install dependencies
+## Features
 
-   ```bash
-   npm install
-   ```
+- Tasks with dates, times, types, and optional locations
+- A pet whose health drops when tasks are missed (-15 per missed task) and a daily streak system
+- Points: 10 per finished task, 5 per streak day
+- Real user accounts (sign up / sign in) powered by Supabase Auth
+- Per-account data: your tasks, pet, and stats are yours, stored locally on the device and synced to Supabase
+- Friends: add people with a personal friend code, send and accept requests
+- Leaderboard ranking you and your friends by points
+- Joint tasks: a shared task two friends each mark done, with a bonus when both finish
+- Calendar: add a task to Google Calendar (pre-filled event link) or to the device calendar
+- Shop: buy accessories for your pet with coins and equip them (in progress)
+- Location-based tasks and check-ins (planned, currently a stub)
 
-2. Start the app
+## Tech stack
 
-   ```bash
-   npx expo start
-   ```
+- Expo SDK 58, React Native, TypeScript
+- Expo Router for navigation
+- Supabase (Postgres + Auth) with row level security on every table
+- AsyncStorage for on-device persistence
+- Jest for unit tests
 
-In the output, you'll find options to open the app in a
+## Run it
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+You need Node.js and the Expo Go app on your phone.
 
 ```bash
-npm run reset-project
+git clone https://github.com/rishik-pulipaka/tasqi.git
+cd tasqi
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Scan the QR code with Expo Go. Create an account on the sign-up screen and you are in.
 
-### Other setup steps
+## Run the tests
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npx jest
+npx tsc --noEmit
+```
 
-## Learn more
+The model layer (tasks, pet, social, shop logic) is unit tested with Jest. The backend security rules were verified against the live database with two real accounts.
 
-To learn more about developing your project with Expo, look at the following resources:
+## Project layout
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+- `src/app/` — screens (Expo Router). Tabs: Home, Tasks, Shop, Social, Settings
+- `src/models/` — the pure domain logic: Task, User, Pet, Social, Shop, and the bridges to the UI
+- `src/services/` — outside-world code: the Supabase client, the backend API, Google Calendar
+- `src/context/` — AppContext, the app-wide state: accounts, tasks, pet, social, sync
+- `src/components/` — shared UI pieces, including the pet and its accessories
+- `__tests__/` — Jest tests for the models and services
 
-## Join the community
+## Team
 
-Join our community of developers creating universal apps.
+Team T.D.G, CS 180, UC Riverside.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- Rishik Pulipaka: accounts and backend (Supabase), social system, persistence, calendar integration
+- Asir Mazhar: frontend, notifications, shop
+- Vinay Sriramineni: location features
+- Christian Luna Saucedo: task logic, pet animations and accessories
+
+## Known limitations
+
+- Google Calendar uses a pre-filled event link (tap save once). Full automatic sync needs OAuth and a custom dev build, which Expo Go cannot run
+- Social updates appear when the Social tab is opened (no realtime push yet)
+- Location search is a placeholder while the location feature is being built
