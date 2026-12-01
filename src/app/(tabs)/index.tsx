@@ -26,9 +26,9 @@ const MOOD: Record<PetState, { status: string; headline: string }> = {
 
 export default function HomeScreen() {
   const router = useRouter()
-  const { tasks, username, pet } = useApp()
+  const { tasks, username, pet, wardrobe } = useApp()
   // DEV ONLY: accessories picked in the dev wardrobe, for previewing visuals.
-  // SHOP: replace with the ids of the pet's equipped accessories.
+  // They are drawn over the equipped ones (one per slot, last wins).
   const [devOutfit, setDevOutfit] = useState<string[]>([])
 
   // Let the Pet model decide state + percentage so thresholds live in one place (models/Pet.ts)
@@ -59,7 +59,7 @@ export default function HomeScreen() {
         </View>
         <View style={styles.stage}>
           <View style={styles.halo} />
-          <Pet accessories={devOutfit} state={state} />
+          <Pet accessories={[...wardrobe.equipped, ...devOutfit]} state={state} />
         </View>
         <DevResetPet />
         <DevWardrobe onChange={setDevOutfit} value={devOutfit} />

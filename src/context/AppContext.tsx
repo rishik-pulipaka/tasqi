@@ -12,7 +12,7 @@ import { AppState as RNAppState } from "react-native"
 import AsyncStorage from "@react-native-async-storage/async-storage"
 import { initialTasks } from "../data/initialTasks"
 import { initialSocialState } from "../data/socialSeed"
-import { Pet, type PetData, type SocialState, type UserData } from "../models"
+import { emptyWardrobe, Pet, type PetData, type SocialState, type UserData, type Wardrobe } from "../models"
 import { closeFinishedDays, runWithUser, type UiTask } from "../models/taskBridge"
 import {
   activeReminders,
@@ -53,6 +53,9 @@ type AppState = {
   // The Notifications / Task reminders switches on the Settings screen.
   notificationSettings: NotificationSettings
   setNotificationSettings: Dispatch<SetStateAction<NotificationSettings>>
+  // Accessories bought in the shop and the ones the pet is wearing.
+  wardrobe: Wardrobe
+  setWardrobe: Dispatch<SetStateAction<Wardrobe>>
 }
 
 const AppContext = createContext<AppState | null>(null)
@@ -69,6 +72,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     activeThemeKey: null,
   })
   const [username, setUsername] = useState<string | null>(null)
+  // BACKEND: not saved yet, so purchases are lost on restart (the coins spent
+  // are not refunded). Save and load it with the user, cleaning it on load
+  // with restoreWardrobe(shop, saved) from models/shopBridge.ts.
+  const [wardrobe, setWardrobe] = useState<Wardrobe>(emptyWardrobe)
   const [social, setSocial] = useState<SocialState>(initialSocialState)
   const [notificationSettings, setNotificationSettings] =
     useState<NotificationSettings>(defaultNotificationSettings)
@@ -201,6 +208,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         streak: userData.currentStreak,
         notificationSettings,
         setNotificationSettings,
+        wardrobe,
+        setWardrobe,
       }}
     >
       {children}
