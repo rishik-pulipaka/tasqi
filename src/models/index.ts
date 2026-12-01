@@ -4,3 +4,4 @@ export * from "./Pet";
 export * from "./Task";
 export * from "./Item";
 export * from "./User";
+export * from "./Social";

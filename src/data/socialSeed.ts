@@ -1,0 +1,88 @@
+import type { SocialState } from "../models/Social";
+
+// Starter social data. There is no server yet, so this file pretends to be
+// the people list a server would send. Vinay and Christian start as friends,
+// and Asir starts as a pending request, so every part of the tab has
+// something to show on first open.
+export const initialSocialState: SocialState = {
+  directory: [
+    {
+      id: "user-asir",
+      username: "asir.m",
+      displayName: "Asir Mazhar",
+      petName: "Mochi",
+      petHealth: 92,
+      streakDays: 6,
+      tasksDone: 4,
+      tasksTotal: 5,
+      points: 70,
+    },
+    {
+      id: "user-vinay",
+      username: "vinay.s",
+      displayName: "Vinay Sriramineni",
+      petName: "Bolt",
+      petHealth: 58,
+      streakDays: 3,
+      tasksDone: 2,
+      tasksTotal: 6,
+      points: 35,
+    },
+    {
+      id: "user-christian",
+      username: "christian.l",
+      displayName: "Christian Luna",
+      petName: "Pico",
+      petHealth: 100,
+      streakDays: 9,
+      tasksDone: 5,
+      tasksTotal: 5,
+      points: 95,
+    },
+    {
+      id: "user-maya",
+      username: "maya.k",
+      displayName: "Maya Kim",
+      petName: "Boba",
+      petHealth: 74,
+      streakDays: 4,
+      tasksDone: 3,
+      tasksTotal: 4,
+      points: 50,
+    },
+    {
+      id: "user-jordan",
+      username: "jordan.t",
+      displayName: "Jordan Tran",
+      petName: "Nib",
+      petHealth: 31,
+      streakDays: 1,
+      tasksDone: 1,
+      tasksTotal: 7,
+      points: 15,
+    },
+    {
+      id: "user-sana",
+      username: "sana.p",
+      displayName: "Sana Patel",
+      petName: "Fig",
+      petHealth: 85,
+      streakDays: 5,
+      tasksDone: 4,
+      tasksTotal: 6,
+      points: 65,
+    },
+  ],
+  friendIds: ["user-vinay", "user-christian"],
+  incomingIds: ["user-asir"],
+  outgoingIds: [],
+  jointTasks: [
+    {
+      id: "joint-1",
+      title: "Study session for the CS 180 final",
+      friendId: "user-christian",
+      myDone: true,
+      friendDone: false,
+    },
+  ],
+};
