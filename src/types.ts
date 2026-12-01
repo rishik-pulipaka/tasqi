@@ -6,4 +6,11 @@ export type Task = {
   time: string
   date: string
   done: boolean
+  location?: {
+    lat: number;
+    lng: number;
+  }
+  canvasId?: number
+  url?: string
+  deleted?: boolean  
 }
