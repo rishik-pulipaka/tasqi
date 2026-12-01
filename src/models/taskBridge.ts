@@ -1,8 +1,8 @@
+import { dayKey, parseDayKey } from "../utils/dates";
 import { Location } from "./Location";
 import { Pet, type PetData } from "./Pet";
 import { ToDoTask } from "./Task";
 import { User, type UserData } from "./User";
-import { dayKey, parseDayKey } from "../utils/dates";
 
 // ----------------------------------------------------------------------------
 // UI <-> MODEL BRIDGE
@@ -33,8 +33,8 @@ export type UiTask = {
   type?: TaskType; // add `type?: TaskType; location?: Place` to Task in ../types too
   location?: Place;
   calendarEventId?: string;
-  // Task progress flags (from Task.getProgress()). Kept in UI state so the
-  // reward isn't paid twice and expiry isn't applied twice across rebuilds.
+  canvasId?: number; // same type as Task.canvasId in ../types
+  url?: string;
   rewarded?: boolean;
   expired?: boolean;
 };
@@ -48,6 +48,8 @@ type TaskMeta = {
   type: TaskType;
   location?: Location;
   calendarEventId?: string;
+  canvasId?: number;
+  url?: string;
 };
 export const taskMeta = new Map<string, TaskMeta>();
 
@@ -102,6 +104,8 @@ function fromUi(t: UiTask): ToDoTask {
     type: t.type ?? "other",
     location: t.location && toLocation(t.location),
     calendarEventId: t.calendarEventId,
+    canvasId: t.canvasId,
+    url: t.url,
   });
   return task;
 }
@@ -121,6 +125,8 @@ export function toUi(task: ToDoTask): UiTask {
     type: meta?.type,
     location: meta?.location && toPlace(meta.location),
     calendarEventId: meta?.calendarEventId,
+    canvasId: meta?.canvasId,
+    url: meta?.url,
     rewarded: task.getRewardGranted(),
     expired: task.getIsExpired(),
   };

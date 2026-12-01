@@ -85,8 +85,6 @@ import Text from "../../components/Text";
 import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
 
-import { colors, fonts, shadow, type } from "../../theme";
-import type { Period } from "../../types";
 import type { ToDoTask } from "../../models/Task";
 import type { User } from "../../models/User";
 import {
@@ -99,6 +97,8 @@ import {
   type TaskType,
   type UiTask,
 } from "../../models/taskBridge";
+import { colors, fonts, shadow, type } from "../../theme";
+import type { Period } from "../../types";
 import { parseDayKey, scopeKeys } from "../../utils/dates";
 
 import {
@@ -109,19 +109,7 @@ import {
   requestCalendarAccess,
   type CalendarEventItem,
 } from "../../utils/calendar";
-import {
-  createCalendarEvent,
-  deleteCalendarEvent,
-  fetchCalendarEvents,
-  hasCalendarAccess,
-  requestCalendarAccess,
-  type CalendarEventItem,
-} from "../../utils/calendar";
 import { fetchCanvasTasks, mergeCanvasTasks } from "../../utils/canvasSync";
-import {
-  takePendingLocation,
-  type TaskLocation,
-} from "../../utils/taskLocation";
 import {
   DURATION,
   EASE_OUT,
@@ -130,6 +118,10 @@ import {
   listLayout,
   SOFT_SPRING,
 } from "../../utils/motion";
+import {
+  takePendingLocation,
+  type TaskLocation,
+} from "../../utils/taskLocation";
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -592,7 +584,7 @@ export default function TasksScreen() {
         </Pressable>
       </View>
 
-      {}
+
       {periodMenuOpen && (
         <Animated.View
           entering={listEnter}
