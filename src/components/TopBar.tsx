@@ -1,18 +1,20 @@
 import { Coins } from "lucide-react-native"
 import { StyleSheet, View } from "react-native"
+import { useApp } from "../context/AppContext"
 import { colors, fonts, type } from "../theme"
 import Text from "./Text"
 
 export default function TopBar({ title, detail }: { title: string; detail?: string }) {
+  const { pet } = useApp()
   return (
     <View style={styles.bar}>
       <View>
         <Text style={type.eyebrow}>{detail ?? "Tasqi"}</Text>
         <Text style={type.h1}>{title}</Text>
       </View>
-      <View accessibilityLabel="240 coins" style={styles.coin}>
+      <View accessibilityLabel={`${pet.coins} coins`} style={styles.coin}>
         <Coins color="#806120" size={17} />
-        <Text style={styles.coinText}>240</Text>
+        <Text style={styles.coinText}>{pet.coins}</Text>
       </View>
     </View>
   )
