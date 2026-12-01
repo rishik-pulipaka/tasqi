@@ -33,6 +33,12 @@ export abstract class Item {
     this.itemType = itemType;
   }
 
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  // --- Getters --------------------------------------------------------------
+
   public getItemId(): string {
     return this.itemId;
   }
@@ -68,6 +74,10 @@ export class Accessory extends Item {
     this.slot = slot;
   }
 
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
   public getSlot(): string {
     return this.slot;
   }
@@ -99,6 +109,10 @@ export class FreeBeDay extends Item {
     this.inactiveDaysProtected = inactiveDaysProtected;
   }
 
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
   public getInactiveDaysProtected(): number {
     return this.inactiveDaysProtected;
   }
@@ -126,6 +140,10 @@ export class Theme extends Item {
     this.themeKey = themeKey;
   }
 
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
   public getThemeKey(): string {
     return this.themeKey;
   }
@@ -139,13 +157,6 @@ export class Theme extends Item {
 // Shop
 // ----------------------------------------------------------------------------
 
-/** Why a purchase did or didn't go through, so the UI can show a message. */
-export type PurchaseResult =
-  | "SUCCESS"
-  | "NOT_IN_CATALOG"
-  | "ALREADY_OWNED"
-  | "INSUFFICIENT_COINS";
-
 export class Shop {
   private shopId: string;
   private catalogItems: Item[];
@@ -155,13 +166,35 @@ export class Shop {
     this.catalogItems = [];
   }
 
-  public getShopId(): string {
-    return this.shopId;
-  }
-
-  /** A copy of the catalog, in the order items were added. */
+  /** (Diagram: getItemsOffered) A copy of the catalog, in the order items were added. */
   public getCatalog(): Item[] {
     return [...this.catalogItems];
+  }
+
+  /**
+   * Buys the catalog item with `itemId` for `user`, charging the catalog
+   * price to the user's pet and adding it to their inventory. Nothing is
+   * equipped or used automatically; call User.equipAccessory(),
+   * User.useFreeBeDay() or User.setActiveTheme() afterwards.
+   */
+  public purchaseItem(user: User, itemId: string): PurchaseResult {
+    const result = this.canPurchase(user, itemId);
+    if (result !== "SUCCESS") return result;
+
+    const item = this.getItemById(itemId)!;
+    if (!user.getPet().deductCoins(item.getPriceInCoins())) {
+      return "INSUFFICIENT_COINS";
+    }
+    user.addItemToInventory(item);
+    return "SUCCESS";
+  }
+
+  // ==========================================================================
+  // HELPER FUNCTIONS
+  // ==========================================================================
+
+  public getShopId(): string {
+    return this.shopId;
   }
 
   public getCatalogByType(type: ItemType): Item[] {
@@ -197,22 +230,15 @@ export class Shop {
     }
     return "SUCCESS";
   }
-
-  /**
-   * Buys the catalog item with `itemId` for `user`, charging the catalog
-   * price to the user's pet and adding it to their inventory. Nothing is
-   * equipped or used automatically; call User.equipAccessory(),
-   * User.useFreeBeDay() or User.setActiveTheme() afterwards.
-   */
-  public purchaseItem(user: User, itemId: string): PurchaseResult {
-    const result = this.canPurchase(user, itemId);
-    if (result !== "SUCCESS") return result;
-
-    const item = this.getItemById(itemId)!;
-    if (!user.getPet().deductCoins(item.getPriceInCoins())) {
-      return "INSUFFICIENT_COINS";
-    }
-    user.addItemToInventory(item);
-    return "SUCCESS";
-  }
 }
+
+// ============================================================================
+// HELPER FUNCTIONS / TYPES (used by the classes above)
+// ============================================================================
+
+/** Why a purchase did or didn't go through, so the UI can show a message. */
+export type PurchaseResult =
+  | "SUCCESS"
+  | "NOT_IN_CATALOG"
+  | "ALREADY_OWNED"
+  | "INSUFFICIENT_COINS";

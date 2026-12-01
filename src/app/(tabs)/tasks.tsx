@@ -64,6 +64,14 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedProps,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
 import Button from "../../components/Button";
@@ -95,6 +103,17 @@ import {
   requestCalendarAccess,
   type CalendarEventItem,
 } from "../../utils/calendar";
+import {
+  DURATION,
+  EASE_OUT,
+  listEnter,
+  listExit,
+  listLayout,
+  SOFT_SPRING,
+} from "../../utils/motion";
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -141,6 +160,15 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
   const circumference = 2 * Math.PI * r;
   const fraction = total ? done / total : 0;
 
+  // Fill the ring smoothly instead of jumping when a task is checked
+  const progress = useSharedValue(fraction);
+  useEffect(() => {
+    progress.set(withTiming(fraction, { duration: DURATION.slow, easing: EASE_OUT }));
+  }, [fraction, progress]);
+  const arcProps = useAnimatedProps(() => ({
+    strokeDashoffset: circumference * (1 - progress.get()),
+  }));
+
   return (
     <View
       style={{
@@ -159,7 +187,8 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
           stroke="#dedbe8"
           strokeWidth={stroke}
         />
-        <Circle
+        <AnimatedCircle
+          animatedProps={arcProps}
           cx={size / 2}
           cy={size / 2}
           fill="none"
@@ -167,13 +196,51 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
           r={r}
           rotation={-90}
           stroke={colors.lavender}
-          strokeDasharray={`${circumference * fraction} ${circumference}`}
+          strokeDasharray={`${circumference} ${circumference}`}
           strokeLinecap="butt"
           strokeWidth={stroke}
         />
       </Svg>
       <Text style={{ fontFamily: fonts.bold, fontSize: 11.5 }}>{total}</Text>
     </View>
+  );
+}
+
+// Checkbox with a small "pop" when a task gets completed
+function TaskCheck({
+  done,
+  label,
+  onPress,
+}: {
+  done: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  const scale = useSharedValue(1);
+  const popStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+  }));
+
+  const press = () => {
+    if (!done) {
+      scale.set(
+        withSequence(
+          withTiming(1.15, { duration: 110 }),
+          withSpring(1, SOFT_SPRING)
+        )
+      );
+    }
+    onPress();
+  };
+
+  return (
+    <AnimatedPressable
+      accessibilityLabel={label}
+      onPress={press}
+      style={[styles.check, done && styles.checkDone, popStyle]}
+    >
+      {done && <Check color="#fff" size={15} strokeWidth={3} />}
+    </AnimatedPressable>
   );
 }
 
@@ -423,7 +490,11 @@ export default function TasksScreen() {
 
       {/* Menu sits in normal flow (not absolute) so taps work on iOS and Android */}
       {periodMenuOpen && (
-        <View style={styles.menu}>
+        <Animated.View
+          entering={listEnter}
+          exiting={listExit}
+          style={styles.menu}
+        >
           {(["day", "week", "month"] as Period[]).map((option) => (
             <Pressable
               key={option}
@@ -447,10 +518,10 @@ export default function TasksScreen() {
               {period === option && <Check color={colors.lavender} size={16} />}
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       )}
 
-      <View style={styles.panel}>
+      <Animated.View layout={listLayout} style={styles.panel}>
         <View style={styles.panelHeading}>
           <View>
             <Text style={type.eyebrow}>
@@ -466,20 +537,22 @@ export default function TasksScreen() {
         <View style={styles.list}>
           {visibleTasks.length ? (
             visibleTasks.map((task) => (
-              <View key={task.id} style={styles.row}>
-                <Pressable
-                  accessibilityLabel={
+              <Animated.View
+                entering={listEnter}
+                exiting={listExit}
+                key={task.id}
+                layout={listLayout}
+                style={styles.row}
+              >
+                <TaskCheck
+                  done={task.done}
+                  label={
                     task.done
                       ? `Mark ${task.title} incomplete`
                       : `Complete ${task.title}`
                   }
                   onPress={() => toggleTask(task.id)}
-                  style={[styles.check, task.done && styles.checkDone]}
-                >
-                  {task.done && (
-                    <Check color="#fff" size={15} strokeWidth={3} />
-                  )}
-                </Pressable>
+                />
                 <View style={{ flex: 1, gap: 3 }}>
                   <Text
                     style={[styles.rowTitle, task.done && styles.rowTitleDone]}
@@ -513,29 +586,31 @@ export default function TasksScreen() {
                   )}
                 </View>
                 {deleteMode && (
-                  <Pressable
+                  <AnimatedPressable
                     accessibilityLabel={`Delete ${task.title}`}
+                    entering={listEnter}
+                    exiting={listExit}
                     onPress={() => deleteTask(task.id)}
                     style={styles.deleteBtn}
                   >
                     <Trash2 color={colors.coralDark} size={17} />
-                  </Pressable>
+                  </AnimatedPressable>
                 )}
-              </View>
+              </Animated.View>
             ))
           ) : (
-            <View style={styles.empty}>
+            <Animated.View entering={listEnter} style={styles.empty}>
               <Pet small />
               <Text style={styles.emptyTitle}>No tasks here yet</Text>
               <Text style={styles.emptyText}>
                 Add one and give Tasqi something to cheer for.
               </Text>
-            </View>
+            </Animated.View>
           )}
         </View>
-      </View>
+      </Animated.View>
 
-      <View style={[styles.panel, { marginTop: 13 }]}>
+      <Animated.View layout={listLayout} style={[styles.panel, { marginTop: 13 }]}>
         <View style={styles.panelHeading}>
           <View>
             <Text style={type.eyebrow}>From your device</Text>
@@ -585,9 +660,9 @@ export default function TasksScreen() {
             No calendar events in this view.
           </Text>
         )}
-      </View>
+      </Animated.View>
 
-      <View style={styles.actions}>
+      <Animated.View layout={listLayout} style={styles.actions}>
         <Button
           icon={(c) => <CirclePlus color={c} size={19} />}
           label="Add task"
@@ -602,7 +677,7 @@ export default function TasksScreen() {
           style={{ flex: 1 }}
           variant="secondary"
         />
-      </View>
+      </Animated.View>
 
       <Modal
         animationType="slide"
