@@ -1,6 +1,6 @@
 import { Check, Coins, Lock } from "lucide-react-native"
-import { useMemo, useState } from "react"
-import { Pressable, StyleSheet, View } from "react-native"
+import { useMemo, useRef, useState } from "react"
+import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from "react-native"
 import AccessoryPreview from "../../components/accessories/AccessoryPreview"
 import { ACCESSORY_SLOTS } from "../../components/accessories/catalog"
 import DevCoins from "../../components/DevCoins" // DEV ONLY
@@ -38,6 +38,15 @@ export default function ShopScreen() {
   // An item tapped once, waiting for a second tap to confirm buying it
   const [pending, setPending] = useState<string | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
+  // Swipeable pages, one per slot (head, eyes, ...). Pages are as wide as
+  // the content area, which is only known after layout.
+  const [page, setPage] = useState(0)
+  const [pageWidth, setPageWidth] = useState(0)
+  const pager = useRef<ScrollViewInstance>(null)
+  const goToPage = (i: number) => {
+    setPage(i)
+    pager.current?.scrollTo({ x: i * pageWidth, animated: true })
+  }
 
   const state = useMemo(() => {
     const model = new PetModel("pet-1", "Tasqi")
@@ -107,28 +116,51 @@ export default function ShopScreen() {
         </View>
       ) : null}
 
-      {ACCESSORY_SLOTS.map((slot) => (
-        <View key={slot} style={{ marginTop: 25 }}>
-          <Text style={type.eyebrow}>Accessories</Text>
-          <Text style={[type.h2, { marginBottom: 12 }]}>{SLOT_TITLES[slot]}</Text>
-          <View style={styles.grid}>
-            {accessories
-              .filter((a) => a.getSlot() === slot)
-              .map((item) => (
-                <ItemCard
-                  item={item}
-                  key={item.getItemId()}
-                  onPress={() => onTap(item)}
-                  pending={pending === item.getItemId()}
-                  status={itemStatus(shop, pet, wardrobe, item.getItemId())}
-                />
-              ))}
-            {/* Keeps the last row's cards from stretching apart */}
-            <View style={styles.spacer} />
-            <View style={styles.spacer} />
-          </View>
-        </View>
-      ))}
+      <View accessibilityRole="tablist" style={styles.tabs}>
+        {ACCESSORY_SLOTS.map((slot, i) => (
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: i === page }}
+            key={slot}
+            onPress={() => goToPage(i)}
+            style={[styles.tab, i === page && styles.tabActive]}
+          >
+            <Text style={[styles.tabText, i === page && styles.tabTextActive]}>{SLOT_TITLES[slot]}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <View onLayout={(e) => setPageWidth(e.nativeEvent.layout.width)}>
+        {pageWidth > 0 ? (
+          <ScrollView
+            horizontal
+            onScroll={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / pageWidth))}
+            pagingEnabled
+            ref={pager}
+            scrollEventThrottle={16}
+            showsHorizontalScrollIndicator={false}
+          >
+            {ACCESSORY_SLOTS.map((slot) => (
+              <View key={slot} style={[styles.grid, { width: pageWidth }]}>
+                {accessories
+                  .filter((a) => a.getSlot() === slot)
+                  .map((item) => (
+                    <ItemCard
+                      item={item}
+                      key={item.getItemId()}
+                      onPress={() => onTap(item)}
+                      pending={pending === item.getItemId()}
+                      status={itemStatus(shop, pet, wardrobe, item.getItemId())}
+                    />
+                  ))}
+                {/* Keeps the last row's cards from stretching apart */}
+                <View style={styles.spacer} />
+                <View style={styles.spacer} />
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
+      </View>
     </Screen>
   )
 }
@@ -262,7 +294,26 @@ const styles = StyleSheet.create({
   messageText_info: { color: colors.lavender },
   messageText_success: { color: "#3f6b44" },
   messageText_error: { color: colors.coralDark },
-  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 },
+  tabs: {
+    flexDirection: "row",
+    gap: 4,
+    marginTop: 18,
+    marginBottom: 12,
+    padding: 4,
+    backgroundColor: colors.panel,
+    borderRadius: 999,
+  },
+  tab: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 999 },
+  tabActive: { backgroundColor: colors.ink },
+  tabText: { fontFamily: fonts.bold, fontSize: 12, color: colors.muted },
+  tabTextActive: { color: colors.white },
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignContent: "flex-start",
+    justifyContent: "space-between",
+    rowGap: 10,
+  },
   spacer: { width: "31.5%", height: 0 },
   card: {
     width: "31.5%",
