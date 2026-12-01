@@ -3,7 +3,6 @@ import { Location } from "./Location";
 import { Pet, type PetData } from "./Pet";
 import { ToDoTask } from "./Task";
 import { User, type TaskReminderService, type UserData } from "./User";
-import { dayKey, parseDayKey } from "../utils/dates";
 
 // ----------------------------------------------------------------------------
 // UI <-> MODEL BRIDGE

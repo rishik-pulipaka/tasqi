@@ -68,6 +68,13 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
 import Button from "../../components/Button";
@@ -77,9 +84,6 @@ import Text from "../../components/Text";
 import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
 
-import { activeReminders } from "../../services/notifications";
-import { colors, fonts, shadow, type } from "../../theme";
-import type { Period } from "../../types";
 import type { ToDoTask } from "../../models/Task";
 import type { User } from "../../models/User";
 import {
@@ -92,10 +96,13 @@ import {
   type TaskType,
   type UiTask,
 } from "../../models/taskBridge";
+import { activeReminders } from "../../services/notifications";
 import { colors, fonts, shadow, type } from "../../theme";
 import type { Period } from "../../types";
+
 import { parseDayKey, scopeKeys } from "../../utils/dates";
 
+import { openGoogleCalendarEvent } from "../../services/GoogleCalendar";
 import {
   createCalendarEvent,
   deleteCalendarEvent,
@@ -105,14 +112,11 @@ import {
   type CalendarEventItem,
 } from "../../utils/calendar";
 import { fetchCanvasTasks, mergeCanvasTasks } from "../../utils/canvasSync";
-import { openGoogleCalendarEvent } from "../../services/GoogleCalendar";
 import {
-  DURATION,
-  EASE_OUT,
   listEnter,
   listExit,
   listLayout,
-  SOFT_SPRING,
+  SOFT_SPRING
 } from "../../utils/motion";
 import {
   takePendingLocation,
