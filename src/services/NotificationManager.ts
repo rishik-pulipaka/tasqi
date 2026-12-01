@@ -16,6 +16,10 @@ export class NotificationManager implements TaskReminderService {
   private reminderMinutesBefore: number;
   /** taskId -> scheduled notification ids */
   private scheduled = new Map<string, string[]>();
+  /** taskId -> time (ms) of its "due soon" reminder, so repeat calls are skipped */
+  private reminderAt = new Map<string, number>();
+  /** id of the repeating daily check-in reminder, if scheduled */
+  private dailyCheckInId: string | null = null;
 
   constructor(
     pushToken: string,
@@ -29,27 +33,68 @@ export class NotificationManager implements TaskReminderService {
 
   /**
    * Reminds the user `reminderMinutesBefore` minutes before the deadline.
-   * Skipped if that moment has already passed. Replaces any earlier reminder
-   * for the same task.
+   * Skipped if the task is completed or that moment has already passed.
+   * Safe to call again for the same task (the User is rebuilt often): if a
+   * reminder for the same time already exists nothing new is scheduled, and
+   * if the deadline moved the old reminder is replaced.
    * @returns the notification id, or null if nothing was scheduled.
    */
   public async scheduleTaskReminder(
     task: Task,
     now: Date = new Date()
   ): Promise<string | null> {
-    await this.cancelNotification(task.getTaskId());
+    const taskId = task.getTaskId();
     const at = new Date(
       task.getDeadline().getTime() - this.reminderMinutesBefore * MINUTE_MS
     );
-    if (at <= now) return null;
+    if (task.getIsCompleted() || at <= now) {
+      await this.cancelNotification(taskId);
+      return null;
+    }
+    if (this.reminderAt.get(taskId) === at.getTime()) {
+      return this.scheduled.get(taskId)?.[0] ?? null;
+    }
+    // cancelNotification clears reminderAt right away, before its first await,
+    // so the new time is recorded after starting it.
+    const cancelled = this.cancelNotification(taskId);
+    this.reminderAt.set(taskId, at.getTime());
+    await cancelled;
     return this.track(
-      task.getTaskId(),
+      taskId,
       this.scheduler.schedule(
         "Task due soon",
         `"${task.getTitle()}" is due in ${this.reminderMinutesBefore} minutes.`,
         at
-      )
+      ),
+      // Cancelled or moved while this one was being scheduled? Then drop it.
+      () => this.reminderAt.get(taskId) === at.getTime()
     );
+  }
+
+  /**
+   * Repeating reminder every day at `hour`:`minute` to open the app and
+   * check in on the pet. Replaces any earlier daily reminder.
+   * @returns the notification id, or null if scheduling failed.
+   */
+  public async scheduleDailyCheckIn(
+    hour: number = 9,
+    minute: number = 0
+  ): Promise<string | null> {
+    if (this.dailyCheckInId) {
+      await this.scheduler.cancel(this.dailyCheckInId).catch(() => {});
+      this.dailyCheckInId = null;
+    }
+    try {
+      this.dailyCheckInId = await this.scheduler.scheduleDaily(
+        "Check in on Tasqi",
+        "See today's tasks and how your pet is doing.",
+        hour,
+        minute
+      );
+      return this.dailyCheckInId;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -77,6 +122,7 @@ export class NotificationManager implements TaskReminderService {
 
   /** Cancels every scheduled notification for the task. */
   public async cancelNotification(taskId: string): Promise<void> {
+    this.reminderAt.delete(taskId);
     const ids = this.scheduled.get(taskId);
     if (!ids) return;
     this.scheduled.delete(taskId);
@@ -89,17 +135,9 @@ export class NotificationManager implements TaskReminderService {
     void this.cancelNotification(task.getTaskId());
   }
 
-  /** Cancels pending reminders and tells the user right away. */
+  /** The deadline passed, so its reminder is no longer needed. */
   public onTaskExpired(task: Task): void {
-    void this.cancelNotification(task.getTaskId()).then(() =>
-      this.scheduler
-        .schedule(
-          "Task missed",
-          `"${task.getTitle()}" expired. Your pet lost some health.`,
-          null
-        )
-        .catch(() => {})
-    );
+    void this.cancelNotification(task.getTaskId());
   }
 
   // ==========================================================================
@@ -122,10 +160,15 @@ export class NotificationManager implements TaskReminderService {
 
   private async track(
     taskId: string,
-    pending: Promise<string>
+    pending: Promise<string>,
+    stillWanted: () => boolean = () => true
   ): Promise<string | null> {
     try {
       const id = await pending;
+      if (!stillWanted()) {
+        await this.scheduler.cancel(id).catch(() => {});
+        return null;
+      }
       this.scheduled.set(taskId, [...(this.scheduled.get(taskId) ?? []), id]);
       return id;
     } catch {
@@ -138,10 +181,17 @@ export class NotificationManager implements TaskReminderService {
 // HELPER FUNCTIONS / TYPES (used by the class above)
 // ============================================================================
 
-/** The two notification calls this class needs. Swap in a fake for tests. */
+/** The notification calls this class needs. Swap in a fake for tests. */
 export interface NotificationScheduler {
   /** Schedules at `date`, or right away when `date` is null. Resolves to an id. */
   schedule(title: string, body: string, date: Date | null): Promise<string>;
+  /** Schedules a notification that repeats every day at hour:minute. */
+  scheduleDaily(
+    title: string,
+    body: string,
+    hour: number,
+    minute: number
+  ): Promise<string>;
   cancel(notificationId: string): Promise<void>;
 }
 
@@ -153,6 +203,15 @@ export const expoNotificationScheduler: NotificationScheduler = {
       trigger: date
         ? { type: Notifications.SchedulableTriggerInputTypes.DATE, date }
         : null,
+    }),
+  scheduleDaily: (title, body, hour, minute) =>
+    Notifications.scheduleNotificationAsync({
+      content: { title, body },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        hour,
+        minute,
+      },
     }),
   cancel: (id) => Notifications.cancelScheduledNotificationAsync(id),
 };
