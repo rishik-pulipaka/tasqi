@@ -34,7 +34,7 @@ const loop = (...steps: number[]) => withRepeat(withSequence(...steps), -1, fals
 
 const B = 360 // dance beat, same as PetMotion's HYPED loop
 
-function renderShape(s: Shape, i: number) {
+export function renderShape(s: Shape, i: number) {
   const paint = {
     fill: s.fill ?? "none",
     stroke: s.stroke,

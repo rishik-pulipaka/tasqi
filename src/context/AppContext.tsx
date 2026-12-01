@@ -11,8 +11,17 @@ import {
 import { AppState as RNAppState } from "react-native"
 import AsyncStorage from "@react-native-async-storage/async-storage"
 import { initialTasks } from "../data/initialTasks"
+import { shop } from "../data/shopCatalog"
 import { initialSocialState } from "../data/socialSeed"
-import { Pet, type PetData, type SocialState, type UserData } from "../models"
+import {
+  emptyWardrobe,
+  Pet,
+  restoreWardrobe,
+  type PetData,
+  type SocialState,
+  type UserData,
+  type Wardrobe,
+} from "../models"
 import { closeFinishedDays, runWithUser, type UiTask } from "../models/taskBridge"
 import {
   activeReminders,
@@ -44,6 +53,7 @@ const LEGACY_KEYS = {
   pet: "tasqi.pet",
   user: "tasqi.user",
   social: "tasqi.social",
+  wardrobe: "tasqi.wardrobe",
   username: "tasqi.username",
 }
 
@@ -62,6 +72,7 @@ function keysFor(accountId: string) {
     pet: `tasqi.acct.${accountId}.pet`,
     user: `tasqi.acct.${accountId}.user`,
     social: `tasqi.acct.${accountId}.social`,
+    wardrobe: `tasqi.acct.${accountId}.wardrobe`,
   }
 }
 
@@ -106,6 +117,9 @@ type AppState = {
   // The Notifications / Task reminders switches on the Settings screen.
   notificationSettings: NotificationSettings
   setNotificationSettings: Dispatch<SetStateAction<NotificationSettings>>
+  // Accessories bought in the shop and the ones the pet is wearing.
+  wardrobe: Wardrobe
+  setWardrobe: Dispatch<SetStateAction<Wardrobe>>
 }
 
 // Turns a UI task into the shape the server stores.
@@ -149,6 +163,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [userData, setUserData] = useState<UserData>(FRESH_USER_DATA)
   const [username, setUsername] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  // Accessories bought in the shop. Saved in each account's bucket on this
+  // phone, like the pet (not on the server yet).
+  const [wardrobe, setWardrobe] = useState<Wardrobe>(emptyWardrobe)
   const [social, setSocial] = useState<SocialState>(initialSocialState)
   const [notificationSettings, setNotificationSettings] =
     useState<NotificationSettings>(defaultNotificationSettings)
@@ -200,6 +217,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (savedUser) setUserData(JSON.parse(savedUser))
         const savedSocial = await AsyncStorage.getItem(LEGACY_KEYS.social)
         if (savedSocial) setSocial(JSON.parse(savedSocial))
+        const savedWardrobe = await AsyncStorage.getItem(LEGACY_KEYS.wardrobe)
+        if (savedWardrobe) setWardrobe(restoreWardrobe(shop, JSON.parse(savedWardrobe)))
         const savedName = await AsyncStorage.getItem(LEGACY_KEYS.username)
         if (savedName) setUsername(savedName)
         const savedNotifications = await AsyncStorage.getItem(NOTIFICATION_SETTINGS_KEY)
@@ -242,12 +261,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let settledPet = pet
       let settledUser = userData
       let settledSocial = social
+      let settledWardrobe = wardrobe
       // Writes the settled data into this account's bucket immediately.
       const writeBucket = async () => {
         await AsyncStorage.setItem(keys.tasks, JSON.stringify(settledTasks)).catch(() => {})
         await AsyncStorage.setItem(keys.pet, JSON.stringify(settledPet)).catch(() => {})
         await AsyncStorage.setItem(keys.user, JSON.stringify(settledUser)).catch(() => {})
         await AsyncStorage.setItem(keys.social, JSON.stringify(settledSocial)).catch(() => {})
+        await AsyncStorage.setItem(keys.wardrobe, JSON.stringify(settledWardrobe)).catch(() => {})
       }
       // Loads a full data set (from either bucket) into state and locals.
       const adopt = async (source: typeof LEGACY_KEYS | ReturnType<typeof keysFor>) => {
@@ -271,6 +292,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           settledSocial = JSON.parse(savedSocial)
           setSocial(settledSocial)
         }
+        // Always set, so an account saved before the shop existed starts
+        // with nothing instead of keeping the last account's accessories.
+        const savedWardrobe = await AsyncStorage.getItem(source.wardrobe)
+        settledWardrobe = restoreWardrobe(shop, savedWardrobe ? JSON.parse(savedWardrobe) : null)
+        setWardrobe(settledWardrobe)
       }
       try {
         const bucketTasks = await AsyncStorage.getItem(keys.tasks)
@@ -298,10 +324,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             settledPet = new Pet("pet-1", profile.petName).toData()
             settledUser = FRESH_USER_DATA
             settledSocial = EMPTY_SOCIAL
+            settledWardrobe = emptyWardrobe
             setTasks(settledTasks)
             setPet(settledPet)
             setUserData(settledUser)
             setSocial(settledSocial)
+            setWardrobe(settledWardrobe)
             await writeBucket()
           }
         }
@@ -337,8 +365,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     AsyncStorage.setItem(keys.pet, JSON.stringify(pet)).catch(() => {})
     AsyncStorage.setItem(keys.user, JSON.stringify(userData)).catch(() => {})
     AsyncStorage.setItem(keys.social, JSON.stringify(social)).catch(() => {})
+    AsyncStorage.setItem(keys.wardrobe, JSON.stringify(wardrobe)).catch(() => {})
     if (username) AsyncStorage.setItem(LEGACY_KEYS.username, username).catch(() => {})
-  }, [loaded, profile, tasks, pet, userData, social, username])
+  }, [loaded, profile, tasks, pet, userData, social, wardrobe, username])
 
   // After the pull, every change to tasks, the pet, or the streak is pushed
   // to the server: the task list itself, plus the headline numbers on the
@@ -450,6 +479,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         streak: userData.currentStreak,
         notificationSettings,
         setNotificationSettings,
+        wardrobe,
+        setWardrobe,
       }}
     >
       {children}
