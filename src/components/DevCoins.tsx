@@ -5,9 +5,9 @@ import { useApp } from "../context/AppContext"
 import Text from "./Text"
 
 export default function DevCoins() {
-  const { setPet } = useApp()
+  const { setPet, isDev } = useApp()
 
-  if (!__DEV__) return null
+  if (!__DEV__ || !isDev) return null
 
   return (
     <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 4, marginTop: 10 }}>

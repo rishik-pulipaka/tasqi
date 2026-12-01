@@ -152,9 +152,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [userData, setUserData] = useState<UserData>(FRESH_USER_DATA)
   const [username, setUsername] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
-  // BACKEND: not saved yet, so purchases are lost on restart (the coins spent
-  // are not refunded). Save and load it with the user, cleaning it on load
-  // with restoreWardrobe(shop, saved) from models/shopBridge.ts.
+  // BACKEND: not saved yet, so purchases are lost on restart or logout (the
+  // coins spent are not refunded). Save it in the account's bucket / profile
+  // like the pet, cleaning it on load with restoreWardrobe(shop, saved) from
+  // models/shopBridge.ts.
   const [wardrobe, setWardrobe] = useState<Wardrobe>(emptyWardrobe)
   const [social, setSocial] = useState<SocialState>(initialSocialState)
   const [notificationSettings, setNotificationSettings] =
@@ -189,6 +190,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     activeAccountRef.current = null
     setProfile(null)
     setUsername(null)
+    // Not kept per account yet, so don't hand it to the next account
+    setWardrobe(emptyWardrobe)
     AsyncStorage.removeItem(LEGACY_KEYS.username).catch(() => {})
   }
 
