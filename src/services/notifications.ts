@@ -12,8 +12,39 @@ import { NotificationManager } from "./NotificationManager";
 /** Local notifications only for now, so there is no push token yet. */
 export const notificationManager = new NotificationManager("");
 
+/** The two switches on the Settings screen. */
+export type NotificationSettings = {
+  /** "Notifications": off silences everything, including the daily check-in. */
+  enabled: boolean;
+  /** "Task reminders": the 30-minute "due soon" reminders. */
+  taskReminders: boolean;
+};
+
+export const defaultNotificationSettings: NotificationSettings = {
+  enabled: true,
+  taskReminders: true,
+};
+
 let ready = false;
 let setupPromise: Promise<boolean> | null = null;
+let settings: NotificationSettings = defaultNotificationSettings;
+
+/**
+ * Applies the Settings switches. Safe to call before setup has finished;
+ * setup then uses these settings. Task reminders that are turned back on are
+ * scheduled again on the next runWithUser() call.
+ */
+export async function applyNotificationSettings(
+  next: NotificationSettings
+): Promise<void> {
+  settings = next;
+  notificationManager.setTaskRemindersEnabled(next.enabled && next.taskReminders);
+  if (!ready) return;
+  if (!next.enabled) await notificationManager.cancelDailyCheckIn();
+  else if (!notificationManager.hasDailyCheckIn()) {
+    await notificationManager.scheduleDailyCheckIn();
+  }
+}
 
 /**
  * The manager to pass to runWithUser(), or undefined until setup has
@@ -27,7 +58,8 @@ export function activeReminders(): NotificationManager | undefined {
 /**
  * Asks for permission, clears reminders left over from the last time the app
  * ran (the manager forgets them when the app closes), and schedules the daily
- * check-in. Runs once; later calls return the same result.
+ * check-in (unless notifications are switched off in Settings). Runs once;
+ * later calls return the same result.
  * @returns true if notifications are ready to use.
  */
 export function setupNotifications(): Promise<boolean> {
@@ -61,7 +93,7 @@ async function setup(): Promise<boolean> {
     if (!granted) return false;
 
     await Notifications.cancelAllScheduledNotificationsAsync();
-    await notificationManager.scheduleDailyCheckIn();
+    if (settings.enabled) await notificationManager.scheduleDailyCheckIn();
     ready = true;
     return true;
   } catch {

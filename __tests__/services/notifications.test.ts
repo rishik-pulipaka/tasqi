@@ -198,3 +198,66 @@ describe("setupNotifications", () => {
     expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
   });
 });
+
+describe("applyNotificationSettings", () => {
+  const dailyCalls = (n: ExpoMock) =>
+    n.scheduleNotificationAsync.mock.calls.filter(
+      ([req]) => req.trigger?.type === "daily"
+    ).length;
+
+  it("turning everything off cancels the daily check-in and task reminders", async () => {
+    const { Notifications, applyNotificationSettings, notificationManager, setupNotifications } =
+      load();
+    await setupNotifications();
+
+    await applyNotificationSettings({ enabled: false, taskReminders: true });
+
+    expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith("id-1");
+    expect(notificationManager.hasDailyCheckIn()).toBe(false);
+    expect(notificationManager.getTaskRemindersEnabled()).toBe(false);
+  });
+
+  it("turning everything back on schedules the daily check-in again", async () => {
+    const { Notifications, applyNotificationSettings, notificationManager, setupNotifications } =
+      load();
+    await setupNotifications();
+    await applyNotificationSettings({ enabled: false, taskReminders: true });
+
+    await applyNotificationSettings({ enabled: true, taskReminders: true });
+
+    expect(dailyCalls(Notifications)).toBe(2);
+    expect(notificationManager.getTaskRemindersEnabled()).toBe(true);
+  });
+
+  it("turning off only task reminders keeps the daily check-in", async () => {
+    const { Notifications, applyNotificationSettings, notificationManager, setupNotifications } =
+      load();
+    await setupNotifications();
+
+    await applyNotificationSettings({ enabled: true, taskReminders: false });
+
+    expect(notificationManager.getTaskRemindersEnabled()).toBe(false);
+    expect(notificationManager.hasDailyCheckIn()).toBe(true);
+    expect(Notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+  });
+
+  it("doesn't schedule a second daily check-in when one already exists", async () => {
+    const { Notifications, applyNotificationSettings, setupNotifications } = load();
+    await setupNotifications();
+
+    await applyNotificationSettings({ enabled: true, taskReminders: false });
+
+    expect(dailyCalls(Notifications)).toBe(1);
+  });
+
+  it("settings applied before setup are used by setup", async () => {
+    const { Notifications, applyNotificationSettings, notificationManager, setupNotifications } =
+      load();
+
+    await applyNotificationSettings({ enabled: false, taskReminders: true });
+    expect(await setupNotifications()).toBe(true);
+
+    expect(dailyCalls(Notifications)).toBe(0);
+    expect(notificationManager.getTaskRemindersEnabled()).toBe(false);
+  });
+});

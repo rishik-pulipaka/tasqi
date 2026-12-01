@@ -183,6 +183,72 @@ describe("NotificationManager", () => {
     });
   });
 
+  describe("turning reminders off and on", () => {
+    it("cancels every task reminder when turned off", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)));
+      await manager.scheduleTaskReminder(new ToDoTask("t2", "Lab", minutesFromNow(150)));
+
+      manager.setTaskRemindersEnabled(false);
+      await flush();
+
+      expect(scheduler.cancel).toHaveBeenCalledWith("n1");
+      expect(scheduler.cancel).toHaveBeenCalledWith("n2");
+      expect(manager.getScheduledIds("t1")).toEqual([]);
+      expect(manager.getTaskRemindersEnabled()).toBe(false);
+    });
+
+    it("schedules nothing while turned off", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      manager.setTaskRemindersEnabled(false);
+
+      expect(
+        await manager.scheduleTaskReminder(new ToDoTask("t1", "Essay", minutesFromNow(120)))
+      ).toBeNull();
+      expect(scheduler.schedule).not.toHaveBeenCalled();
+    });
+
+    it("schedules again once turned back on", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      const task = () => new ToDoTask("t1", "Essay", minutesFromNow(120));
+      await manager.scheduleTaskReminder(task());
+      manager.setTaskRemindersEnabled(false);
+      await flush();
+
+      manager.setTaskRemindersEnabled(true);
+      await manager.scheduleTaskReminder(task());
+
+      expect(scheduler.schedule).toHaveBeenCalledTimes(2);
+      expect(manager.getScheduledIds("t1")).toEqual(["n2"]);
+    });
+
+    it("leaves the daily check-in alone", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleDailyCheckIn();
+
+      manager.setTaskRemindersEnabled(false);
+      await flush();
+
+      expect(scheduler.cancel).not.toHaveBeenCalled();
+      expect(manager.hasDailyCheckIn()).toBe(true);
+    });
+
+    it("cancelDailyCheckIn stops the daily reminder", async () => {
+      const scheduler = makeScheduler();
+      const manager = new NotificationManager("tok", scheduler);
+      await manager.scheduleDailyCheckIn();
+
+      await manager.cancelDailyCheckIn();
+
+      expect(scheduler.cancel).toHaveBeenCalledWith("d1");
+      expect(manager.hasDailyCheckIn()).toBe(false);
+    });
+  });
+
   describe("sendTimeToLeaveAlert", () => {
     const meeting = () =>
       new MeetingEvent(

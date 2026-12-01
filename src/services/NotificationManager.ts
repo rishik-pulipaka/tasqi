@@ -20,6 +20,8 @@ export class NotificationManager implements TaskReminderService {
   private reminderAt = new Map<string, number>();
   /** id of the repeating daily check-in reminder, if scheduled */
   private dailyCheckInId: string | null = null;
+  /** Turned off from the Settings screen ("Task reminders" switch). */
+  private taskRemindersEnabled = true;
 
   constructor(
     pushToken: string,
@@ -47,7 +49,7 @@ export class NotificationManager implements TaskReminderService {
     const at = new Date(
       task.getDeadline().getTime() - this.reminderMinutesBefore * MINUTE_MS
     );
-    if (task.getIsCompleted() || at <= now) {
+    if (!this.taskRemindersEnabled || task.getIsCompleted() || at <= now) {
       await this.cancelNotification(taskId);
       return null;
     }
@@ -69,6 +71,24 @@ export class NotificationManager implements TaskReminderService {
       // Cancelled or moved while this one was being scheduled? Then drop it.
       () => this.reminderAt.get(taskId) === at.getTime()
     );
+  }
+
+  /**
+   * Turns "due soon" reminders on or off. Turning them off cancels every
+   * reminder already scheduled; turning them back on schedules nothing by
+   * itself, the next scheduleTaskReminder() call for each task does that.
+   */
+  public setTaskRemindersEnabled(on: boolean): void {
+    this.taskRemindersEnabled = on;
+    if (!on) {
+      for (const taskId of [...this.scheduled.keys(), ...this.reminderAt.keys()]) {
+        void this.cancelNotification(taskId);
+      }
+    }
+  }
+
+  public getTaskRemindersEnabled(): boolean {
+    return this.taskRemindersEnabled;
   }
 
   /**
@@ -127,6 +147,18 @@ export class NotificationManager implements TaskReminderService {
     if (!ids) return;
     this.scheduled.delete(taskId);
     await Promise.all(ids.map((id) => this.scheduler.cancel(id).catch(() => {})));
+  }
+
+  /** Stops the daily check-in reminder, if one is scheduled. */
+  public async cancelDailyCheckIn(): Promise<void> {
+    const id = this.dailyCheckInId;
+    if (!id) return;
+    this.dailyCheckInId = null;
+    await this.scheduler.cancel(id).catch(() => {});
+  }
+
+  public hasDailyCheckIn(): boolean {
+    return this.dailyCheckInId !== null;
   }
 
   // --- TaskObserver ---------------------------------------------------------
