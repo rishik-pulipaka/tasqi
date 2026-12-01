@@ -1,7 +1,7 @@
 import { Location } from "./Location";
 import { Pet, type PetData } from "./Pet";
 import { ToDoTask } from "./Task";
-import { User, type UserData } from "./User";
+import { User, type TaskReminderService, type UserData } from "./User";
 import { dayKey, parseDayKey } from "../utils/dates";
 
 // ----------------------------------------------------------------------------
@@ -152,10 +152,14 @@ const userLocation = new Location(0, 0);
 // PLACEHOLDER (our backend / auth): user id, username and email are dummy values.
 // The Pet (and the user's day progress, if given) are rebuilt from the plain
 // data in AppContext so rewards and streaks carry over.
-function makeUser(petData: PetData, userData?: UserData): User {
+function makeUser(
+  petData: PetData,
+  userData?: UserData,
+  reminders?: TaskReminderService
+): User {
   const pet = new Pet("pet-1", "Tasqi");
   pet.restoreState(petData);
-  const user = new User("user-1", "tasqi-user", "", pet, userLocation);
+  const user = new User("user-1", "tasqi-user", "", pet, userLocation, reminders);
   if (userData) user.restoreState(userData);
   return user;
 }
@@ -183,14 +187,18 @@ export function closeFinishedDays(user: User, now: Date = new Date()): void {
  * Builds a User from plain tasks + pet data, applies any missed deadlines,
  * runs `change`, and returns the new plain state. Pure apart from taskMeta,
  * so callers decide how to save it (setTasks/setPet in React).
+ * @param reminders optional NotificationManager (see services/notifications.ts).
+ *   User.addTask() attaches it to every task, so reminders are scheduled for
+ *   pending tasks and cancelled when a task is completed, expired or removed.
  */
 export function runWithUser(
   tasks: UiTask[],
   pet: PetData,
   change: (user: User) => void = () => {},
-  userData?: UserData
+  userData?: UserData,
+  reminders?: TaskReminderService
 ): { tasks: UiTask[]; pet: PetData; user: UserData } {
-  const user = makeUser(pet, userData);
+  const user = makeUser(pet, userData, reminders);
   // User.addTask() subscribes the user (who forwards to the pet) to each task (Observer pattern)
   tasks.map(fromUi).forEach((t) => user.addTask(t));
   // Missed deadlines cost the pet health. Each task expires at most once

@@ -14,6 +14,7 @@ import { initialTasks } from "../data/initialTasks"
 import { initialSocialState } from "../data/socialSeed"
 import { Pet, type PetData, type SocialState, type UserData } from "../models"
 import { closeFinishedDays, runWithUser, type UiTask } from "../models/taskBridge"
+import { activeReminders, setupNotifications } from "../services/notifications"
 import type { Task } from "../types"
 
 // How often to look for missed deadlines while the app is open
@@ -111,13 +112,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Finished days are also settled here, which is how a passed-out pet
   // recovers (see closeFinishedDays in models/taskBridge.ts).
   // Timers pause in the background, so also check when the app comes back.
+  // Each check also keeps the 30-minute task reminders up to date.
+  const checkRef = useRef(() => {})
   useEffect(() => {
     const checkExpirations = () => {
       // Wait until the saved data is back, so the starter tasks are
       // never the ones getting checked.
       if (!loadedRef.current) return
       const current = latest.current.tasks as UiTask[]
-      const next = runWithUser(current, latest.current.pet, closeFinishedDays, latest.current.userData)
+      const next = runWithUser(
+        current,
+        latest.current.pet,
+        closeFinishedDays,
+        latest.current.userData,
+        activeReminders()
+      )
       const wasExpired = new Set(current.filter((t) => t.expired).map((t) => t.id))
       const newlyExpired = next.tasks.some((t) => t.expired && !wasExpired.has(t.id))
       const dayClosed = next.user.lastClosedDay !== latest.current.userData.lastClosedDay
@@ -129,7 +138,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUserData(next.user)
     }
 
+    checkRef.current = checkExpirations
     checkExpirations()
+    // Ask for notification permission, then check again so reminders get
+    // scheduled right away instead of on the next tick.
+    setupNotifications().then(checkExpirations)
     const timer = setInterval(checkExpirations, EXPIRY_CHECK_MS)
     const subscription = RNAppState.addEventListener("change", (status) => {
       if (status === "active") checkExpirations()
@@ -139,6 +152,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       subscription.remove()
     }
   }, [])
+
+  // Check as soon as the saved data is back, instead of on the next tick.
+  useEffect(() => {
+    if (loaded) checkRef.current()
+  }, [loaded])
 
   // Nothing renders until the saved data is back, so no screen ever
   // flashes the starter data over the user's real data.
