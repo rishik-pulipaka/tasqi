@@ -1,5 +1,4 @@
 import { Bell, CalendarDays, ChevronRight, LogOut, Moon, UserRound } from "lucide-react-native"
-import { useState } from "react"
 import { Pressable, StyleSheet, Switch, View } from "react-native"
 import Screen from "../../components/Screen"
 import Text from "../../components/Text"
@@ -37,9 +36,14 @@ function Row({
 }
 
 export default function SettingsScreen() {
-  const { username, logout } = useApp()
-  const [notifications, setNotifications] = useState(true)
-  const [taskReminders, setTaskReminders] = useState(true)
+  const { username, logout, notificationSettings, setNotificationSettings } = useApp()
+  // "Notifications" off silences everything, so task reminders show as off too.
+  const notifications = notificationSettings.enabled
+  const taskReminders = notifications && notificationSettings.taskReminders
+  const setNotifications = (enabled: boolean) =>
+    setNotificationSettings((prev) => ({ ...prev, enabled }))
+  const setTaskReminders = (on: boolean) =>
+    setNotificationSettings((prev) => ({ ...prev, taskReminders: on }))
 
   const track = { false: "#d7d3da", true: colors.lavender }
 
@@ -65,14 +69,22 @@ export default function SettingsScreen() {
             icon={<Bell color={colors.lavender} size={18} />}
             iconBg={colors.lavenderSoft}
             right={<Switch onValueChange={setNotifications} thumbColor="#fff" trackColor={track} value={notifications} />}
-            subtitle="General Tasqi updates"
+            subtitle="Daily check-in and all alerts"
             title="Notifications"
           />
           <Row
             icon={<CalendarDays color={colors.coralDark} size={18} />}
             iconBg={colors.coralSoft}
-            right={<Switch onValueChange={setTaskReminders} thumbColor="#fff" trackColor={track} value={taskReminders} />}
-            subtitle="Alerts before tasks are due"
+            right={
+              <Switch
+                disabled={!notifications}
+                onValueChange={setTaskReminders}
+                thumbColor="#fff"
+                trackColor={track}
+                value={taskReminders}
+              />
+            }
+            subtitle="30 minutes before a task is due"
             title="Task reminders"
           />
           <Row

@@ -320,3 +320,43 @@ describe("createTask", () => {
     expect(typeof ui.id).toBe("number");
   });
 });
+
+describe("runWithUser with a reminder service", () => {
+  const fakeReminders = () => ({
+    scheduleTaskReminder: jest.fn(),
+    cancelNotification: jest.fn(),
+    onTaskCompleted: jest.fn(),
+    onTaskExpired: jest.fn(),
+  });
+
+  it("asks for a reminder for each pending task only", () => {
+    const reminders = fakeReminders();
+    const pending = uiTask({ time: "11:59 PM" });
+    const done = uiTask({ time: "11:59 PM", done: true });
+
+    runWithUser([pending, done], petAt(100), undefined, undefined, reminders);
+
+    expect(reminders.scheduleTaskReminder).toHaveBeenCalledTimes(1);
+    expect(reminders.scheduleTaskReminder.mock.calls[0][0].getTaskId()).toBe(
+      String(pending.id)
+    );
+  });
+
+  it("tells the reminder service when a task is completed", () => {
+    const reminders = fakeReminders();
+    const task = uiTask({ time: "11:59 PM" });
+
+    runWithUser([task], petAt(100), (user) => user.completeTask(String(task.id)), undefined, reminders);
+
+    expect(reminders.onTaskCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the reminder when a task is removed", () => {
+    const reminders = fakeReminders();
+    const task = uiTask({ time: "11:59 PM" });
+
+    runWithUser([task], petAt(100), (user) => user.removeTask(String(task.id)), undefined, reminders);
+
+    expect(reminders.cancelNotification).toHaveBeenCalledWith(String(task.id));
+  });
+});

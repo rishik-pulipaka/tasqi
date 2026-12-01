@@ -14,6 +14,13 @@ import { initialTasks } from "../data/initialTasks"
 import { initialSocialState } from "../data/socialSeed"
 import { Pet, type PetData, type SocialState, type UserData } from "../models"
 import { closeFinishedDays, runWithUser, type UiTask } from "../models/taskBridge"
+import {
+  activeReminders,
+  applyNotificationSettings,
+  defaultNotificationSettings,
+  setupNotifications,
+  type NotificationSettings,
+} from "../services/notifications"
 import { dayKey } from "../utils/dates"
 import {
   fetchTasks,
@@ -39,6 +46,11 @@ const LEGACY_KEYS = {
   social: "tasqi.social",
   username: "tasqi.username",
 }
+
+// The Settings notification switches. They belong to the phone, not to an
+// account (the reminders are scheduled on this phone), so they are kept
+// outside the account buckets.
+const NOTIFICATION_SETTINGS_KEY = "tasqi.notifications"
 
 // Remembers which account claimed the pre-account data on this phone.
 const MIGRATED_TO_KEY = "tasqi.migratedTo"
@@ -91,6 +103,9 @@ type AppState = {
   setSocial: Dispatch<SetStateAction<SocialState>>
   // Current day streak, settled by closeFinishedDays in the expiry check.
   streak: number
+  // The Notifications / Task reminders switches on the Settings screen.
+  notificationSettings: NotificationSettings
+  setNotificationSettings: Dispatch<SetStateAction<NotificationSettings>>
 }
 
 // Turns a UI task into the shape the server stores.
@@ -135,6 +150,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [social, setSocial] = useState<SocialState>(initialSocialState)
+  const [notificationSettings, setNotificationSettings] =
+    useState<NotificationSettings>(defaultNotificationSettings)
   // False until the saved data has been read back from the phone.
   const [loaded, setLoaded] = useState(false)
   // Same flag as a ref, so the expiry timer below can see it too.
@@ -185,6 +202,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (savedSocial) setSocial(JSON.parse(savedSocial))
         const savedName = await AsyncStorage.getItem(LEGACY_KEYS.username)
         if (savedName) setUsername(savedName)
+        const savedNotifications = await AsyncStorage.getItem(NOTIFICATION_SETTINGS_KEY)
+        if (savedNotifications) {
+          setNotificationSettings({ ...defaultNotificationSettings, ...JSON.parse(savedNotifications) })
+        }
       } catch {
         // A broken save should never stop the app from opening.
       }
@@ -337,6 +358,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }).catch(() => {})
   }, [loaded, profile, tasks, pet, userData])
 
+  // Saves the notification switches whenever they change.
+  useEffect(() => {
+    if (!loaded) return
+    AsyncStorage.setItem(NOTIFICATION_SETTINGS_KEY, JSON.stringify(notificationSettings)).catch(() => {})
+  }, [loaded, notificationSettings])
+
   // Latest state for the timer below, so the interval is set up once instead
   // of restarting every time a task or the pet changes.
   const latest = useRef({ tasks, pet, userData })
@@ -349,13 +376,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Finished days are also settled here, which is how a passed-out pet
   // recovers (see closeFinishedDays in models/taskBridge.ts).
   // Timers pause in the background, so also check when the app comes back.
+  // Each check also keeps the 30-minute task reminders up to date.
+  const checkRef = useRef(() => {})
   useEffect(() => {
     const checkExpirations = () => {
       // Wait until the saved data is back, so the starter tasks are
       // never the ones getting checked.
       if (!loadedRef.current) return
       const current = latest.current.tasks as UiTask[]
-      const next = runWithUser(current, latest.current.pet, closeFinishedDays, latest.current.userData)
+      const next = runWithUser(
+        current,
+        latest.current.pet,
+        closeFinishedDays,
+        latest.current.userData,
+        activeReminders()
+      )
       const wasExpired = new Set(current.filter((t) => t.expired).map((t) => t.id))
       const newlyExpired = next.tasks.some((t) => t.expired && !wasExpired.has(t.id))
       const dayClosed = next.user.lastClosedDay !== latest.current.userData.lastClosedDay
@@ -367,7 +402,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUserData(next.user)
     }
 
+    checkRef.current = checkExpirations
     checkExpirations()
+    // Ask for notification permission, then check again so reminders get
+    // scheduled right away instead of on the next tick.
+    setupNotifications().then(checkExpirations)
     const timer = setInterval(checkExpirations, EXPIRY_CHECK_MS)
     const subscription = RNAppState.addEventListener("change", (status) => {
       if (status === "active") checkExpirations()
@@ -377,6 +416,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       subscription.remove()
     }
   }, [])
+
+  // Check as soon as the saved data is back, instead of on the next tick.
+  useEffect(() => {
+    if (loaded) checkRef.current()
+  }, [loaded])
+
+  // Apply the Settings switches. The check afterwards schedules task
+  // reminders again right away when they are switched back on.
+  useEffect(() => {
+    if (!loaded) return
+    applyNotificationSettings(notificationSettings).then(() => checkRef.current())
+  }, [loaded, notificationSettings])
 
   // Nothing renders until the saved data is back, so no screen ever
   // flashes the starter data over the user's real data.
@@ -397,6 +448,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         social,
         setSocial,
         streak: userData.currentStreak,
+        notificationSettings,
+        setNotificationSettings,
       }}
     >
       {children}

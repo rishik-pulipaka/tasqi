@@ -72,6 +72,7 @@ import Screen from "../../components/Screen";
 import Text from "../../components/Text";
 import TopBar from "../../components/TopBar";
 import { useApp } from "../../context/AppContext";
+import { activeReminders } from "../../services/notifications";
 import { colors, fonts, shadow, type } from "../../theme";
 import type { Period } from "../../types";
 import type { ToDoTask } from "../../models/Task";
@@ -288,7 +289,7 @@ export default function TasksScreen() {
   // Build a User from the current tasks, let User.ts do the work, then save the result back to state
   // (see runWithUser in models/taskBridge.ts)
   const withUser = (change: (user: User) => void) => {
-    const next = runWithUser(tasks, pet, change);
+    const next = runWithUser(tasks, pet, change, undefined, activeReminders());
     setTasks(next.tasks);
     setPet(next.pet);
   };
