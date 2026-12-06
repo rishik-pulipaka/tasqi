@@ -23,7 +23,29 @@ export const TASK_TYPES: TaskType[] = [
 // Plain, serializable shape for UI state and the server (lat/lng come back from
 // Google Maps). Use toLocation() / toPlace() to move to and from the Location class.
 export type Place = { name: string; lat: number; lng: number };
+export type CompletionCheck =
+  | { ok: true }
+  | { ok: false; reason: "no-gps" }
+  | { ok: false; reason: "too-far"; distanceMeters: number };
 
+/**
+ * Call BEFORE marking a task done. Tasks without a location are never gated.
+ * @param accuracyMeters optional GPS accuracy slack (pass 0 for a strict 100 m).
+ */
+export function checkCanComplete(
+  task: UiTask,
+  me: { lat: number; lng: number } | null,
+  accuracyMeters = 0
+): CompletionCheck {
+  if (!task.location) return { ok: true };
+  if (!me) return { ok: false, reason: "no-gps" };
+
+  const target = toLocation(task.location);          // 100 m radius this is to make sure they are atleast in the building when they try to complete a task.
+  const user = new Location(me.lat, me.lng);
+  if (target.contains(user, accuracyMeters)) return { ok: true };
+
+  return { ok: false, reason: "too-far", distanceMeters: target.distanceTo(user) };
+}
 export type UiTask = {
   id: number;
   title: string;

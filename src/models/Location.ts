@@ -1,6 +1,7 @@
 // ----------------------------------------------------------------------------
 // 1. LOCATION DOMAIN MODEL
 // ----------------------------------------------------------------------------
+export const DEFAULT_GEOFENCE_METERS = 100;
 export class Location {
   private latitude: number;
   private longitude: number;

@@ -87,6 +87,7 @@ import { useApp } from "../../context/AppContext";
 import type { ToDoTask } from "../../models/Task";
 import type { User } from "../../models/User";
 import {
+  checkCanComplete,
   createTask,
   formatTime,
   runWithUser,
@@ -538,9 +539,39 @@ export default function TasksScreen() {
 
 // User.toggleTask() pays the reward only the first time a task is completed.
 // Canvas tasks can't be toggled by the user: only Canvas marks them done.
-  const toggleTask = (id: number) => {
+  const toggleTask = async (id: number) => {
     const target = tasks.find((t) => t.id === id);
-    if (target?.canvasId != null) return;
+    if (!target || target.canvasId != null) return;
+
+    // Un-checking is never gated, and neither are tasks without a location.
+    if (!target.done && target.location) {
+      let me: { lat: number; lng: number } | null = null;
+      let accuracy = 0;
+      try {
+        const { status } = await ExpoLocation.requestForegroundPermissionsAsync();
+        if (status === "granted") {
+          const pos = await ExpoLocation.getCurrentPositionAsync({
+            accuracy: ExpoLocation.Accuracy.High,
+          });
+          me = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          accuracy = pos.coords.accuracy ?? 0;
+        }
+      } catch {
+        // me stays null -> "no-gps" below
+      }
+      // makes sure that the user is at the ste location before he completes the task.
+      const result = checkCanComplete(target, me, Math.min(accuracy, 25));
+      if (!result.ok) {
+        Alert.alert(
+          "Not at the location",
+          result.reason === "no-gps"
+            ? "Turn on location services to complete this task."
+            : `You're about ${Math.round(result.distanceMeters)} m away. Get within 100 m of ${target.location.name} to complete it.`
+        );
+        return;
+      }
+    }
+
     withUser((user) => user.toggleTask(String(id)));
   };
 
