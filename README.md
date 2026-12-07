@@ -28,16 +28,47 @@ Built with Expo (React Native) and Supabase. Runs in Expo Go, no dev build neede
 
 ## Run it
 
-You need Node.js and the Expo Go app on your phone.
+**Prereqs:** Node.js, Python, [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), and [Expo Go](https://expo.dev/go) on your phone (with an Expo account).
 
+### 1. Clone & install
 ```bash
 git clone https://github.com/rishik-pulipaka/tasqi.git
 cd tasqi
-npm install
-npx expo start
+npm install        # run `npm audit fix` if critical/high vulnerabilities appear
+npx expo login     # verify with: npx expo whoami
 ```
 
-Scan the QR code with Expo Go. Create an account on the sign-up screen and you are in.
+### 2. Backend + routing (second terminal)
+```powershell
+cd backend
+$env:CANVAS_URL = "https://elearn.ucr.edu/"
+$env:CANVAS_TOKEN = "your-token"   # Canvas → Account → Settings → New Access Token
+
+mkdir maps; cd maps
+curl.exe -O https://download.openstreetmap.fr/extracts/north-america/us-west/california/riverside-latest.osm.pbf
+cd ..
+docker compose up -d
+docker compose logs -f valhalla    # wait for tile build to finish (routing only)
+```
+> Any `.osm.pbf` region from [openstreetmap.fr](https://download.openstreetmap.fr/extracts/north-america/us-west/california/) works; drop it in `maps/`.
+
+### 3. Set your local IP
+Run `ipconfig`, copy your **IPv4 address**, and set `API_URL` in `canvasSync.ts` and `routeETA.ts`:
+```ts
+const API_URL = "http://<your-ipv4>:<port>";
+```
+
+### 4. Run
+```bash
+# backend terminal
+python server.py
+
+# project root terminal
+npx expo start     # scan the QR code with your phone camera
+```
+> Everything works before Valhalla finishes except location routing.
+
+**Privacy:** Tasqi only uses data you explicitly provide. Nothing is imported without your permission.
 
 ## Run the tests
 
